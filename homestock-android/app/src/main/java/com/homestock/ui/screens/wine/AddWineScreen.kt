@@ -217,14 +217,7 @@ fun AddWineScreen(
                 if (state.uploading) {
                     Text("Envoi…", modifier = Modifier.padding(end = 8.dp))
                 } else {
-                    PhotoThumbnail(state.photoUrl?.let {
-                        // Same URL resolver pattern as elsewhere: the repo
-                        // strips the base so we can render full URL here.
-                        // We rely on the ObjetDetailScreen's resolver via
-                        // VM but for simplicity, the picker shows the
-                        // local relative path's tail — Coil handles that.
-                        it
-                    }, size = 64)
+                    PhotoThumbnail(viewModel.photoUrl(state.photoUrl), size = 64)
                 }
                 Spacer(Modifier.width(12.dp))
                 TextButton(

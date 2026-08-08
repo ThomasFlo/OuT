@@ -24,7 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,17 +60,39 @@ fun ConnectionDot(connected: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * Small rounded photo preview.
+ *
+ * Tapping it opens the full-screen zoomable viewer. Pass `enlargeable = false`
+ * when the thumbnail sits inside an already-clickable row (a search result, a
+ * list item) so the row's own navigation keeps priority over the preview.
+ */
 @Composable
-fun PhotoThumbnail(url: String?, modifier: Modifier = Modifier, size: Int = 56) {
+fun PhotoThumbnail(
+    url: String?,
+    modifier: Modifier = Modifier,
+    size: Int = 56,
+    enlargeable: Boolean = true,
+) {
     if (url.isNullOrBlank()) return
+    var showFullScreen by remember(url) { mutableStateOf(false) }
+
     AsyncImage(
         model = url,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier
             .size(size.dp)
-            .clip(RoundedCornerShape(8.dp)),
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (enlargeable) Modifier.clickable { showFullScreen = true }
+                else Modifier,
+            ),
     )
+
+    if (showFullScreen) {
+        FullScreenImageDialog(url = url, onDismiss = { showFullScreen = false })
+    }
 }
 
 /** Classifies how close an object is to its expiration date. */
@@ -142,7 +167,9 @@ fun ObjetResultCard(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PhotoThumbnail(thumbnail, size = 64)
+            // Not enlargeable: this row navigates to the object, and a tap on
+            // the thumbnail should follow that rather than open the viewer.
+            PhotoThumbnail(thumbnail, size = 64, enlargeable = false)
             if (!thumbnail.isNullOrBlank()) Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 // Location, prominent.

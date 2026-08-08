@@ -111,6 +111,13 @@ class AddWineViewModel @Inject constructor(
     fun clearPhoto() = _state.update { it.copy(photoUrl = null) }
 
     /**
+     * Resolve a stored relative path ("/photos/abc.jpg") to the absolute NAS
+     * URL Coil needs. The draft keeps the relative form for portability, so
+     * the preview has to go through this before rendering.
+     */
+    fun photoUrl(relative: String?): String? = repository.absolutePhotoUrl(relative)
+
+    /**
      * Persist the bottle. Mirrors AddObjetViewModel.save's guard but with a
      * wine-specific entity builder: categorie is forced to Categories.WINE
      * and the bottle count drives both objet.quantite and vin.nombreBouteilles.

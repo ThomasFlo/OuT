@@ -194,7 +194,13 @@ fun ZoneDetailScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PhotoThumbnail(viewModel.photoUrl(emp.photoUrl), size = 40)
+                    // Row taps open the edit dialog, so the thumbnail must not
+                    // steal the gesture; the dialog's own preview is enlargeable.
+                    PhotoThumbnail(
+                        viewModel.photoUrl(emp.photoUrl),
+                        size = 40,
+                        enlargeable = false,
+                    )
                     if (!emp.photoUrl.isNullOrBlank()) Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(emp.nomEmplacement)

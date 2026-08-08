@@ -1,6 +1,7 @@
 package com.homestock.ui.screens.detail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import com.homestock.ui.components.EnlargeableImage
 import com.homestock.domain.model.Categories
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.ConnectionDot
@@ -147,8 +148,8 @@ fun ObjetDetailScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
                 ) {
-                    AsyncImage(
-                        model = url,
+                    EnlargeableImage(
+                        url = url,
                         contentDescription = "Photo de l'objet",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().height(220.dp),
@@ -217,18 +218,24 @@ private fun LocationHero(
     onClick: () -> Unit,
 ) {
     val zoneColor = zoneCouleur?.let(::parseColor) ?: MaterialTheme.colorScheme.primary
+    val hasPhoto = !emplacementPhotoUrl.isNullOrBlank()
     Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        // With a photo, a tap opens the full-screen viewer (finding *where* the
+        // object is, is the whole point of this card). Zone navigation stays
+        // one tap away via the zone chip in the info card just below. Without a
+        // photo there's nothing to enlarge, so the card navigates to the zone.
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (hasPhoto) Modifier else Modifier.clickable(onClick = onClick)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
         ),
         shape = RoundedCornerShape(16.dp),
     ) {
         Box(modifier = Modifier.height(200.dp)) {
-            if (!emplacementPhotoUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = emplacementPhotoUrl,
+            if (emplacementPhotoUrl != null && hasPhoto) {
+                EnlargeableImage(
+                    url = emplacementPhotoUrl,
                     contentDescription = "Photo de l'emplacement",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
