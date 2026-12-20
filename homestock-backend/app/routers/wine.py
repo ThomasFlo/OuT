@@ -3,12 +3,13 @@ import json
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas
-from ..database import get_db
+from ..database import SessionLocal, get_db
 from ..services.websocket import broadcast_sync
 from ..services.wine_enrichment import (
     EnrichmentDisabled,
@@ -106,6 +107,35 @@ async def enrich_vin(objet_id: int, db: Session = Depends(get_db)):
     return obj
 
 
+def _persist_enrichment(objet_id: int, final) -> dict | None:
+    """Write an enrichment result with its own session (streaming path).
+
+    Returns the serialized ObjetOut, or None if the wine vanished meanwhile.
+    Only the enrichment columns of the `vins` row are touched.
+    """
+    with SessionLocal() as s:
+        obj = (
+            s.query(models.Objet)
+            .options(joinedload(models.Objet.vin), joinedload(models.Objet.emplacement))
+            .filter(models.Objet.id == objet_id)
+            .first()
+        )
+        if not obj or not obj.vin:
+            return None
+        v = obj.vin
+        v.enrichment_summary = final.summary or None
+        v.apogee_year_min = final.apogee_year_min
+        v.apogee_year_max = final.apogee_year_max
+        v.keeping_year_max = final.keeping_year_max
+        v.pairings_ideal = ", ".join(final.pairings_ideal) or None
+        v.pairings_possible = ", ".join(final.pairings_possible) or None
+        v.enriched_at = datetime.utcnow()
+        v.enrichment_source = ENRICHMENT_MODEL
+        s.commit()
+        s.refresh(obj)
+        return schemas.ObjetOut.model_validate(obj).model_dump(mode="json")
+
+
 @router.post("/{objet_id}/enrich/stream")
 async def enrich_vin_stream(objet_id: int, db: Session = Depends(get_db)):
     """Streaming variant of /enrich.
@@ -135,17 +165,19 @@ async def enrich_vin_stream(objet_id: int, db: Session = Depends(get_db)):
     if not obj or not obj.vin:
         raise HTTPException(404, "Vin introuvable")
 
-    vin = obj.vin  # bound names for the closure
+    # Copy plain values now: the request session is closed before the
+    # streaming body runs, so ORM instances must not be used inside emit().
+    wine_args = dict(
+        appellation=obj.vin.appellation,
+        domaine=obj.vin.domaine,
+        millesime=obj.vin.millesime,
+        type_=obj.vin.type,
+    )
 
     async def emit():
         try:
             final = None
-            async for event in enrich_wine_stream(
-                appellation=vin.appellation,
-                domaine=vin.domaine,
-                millesime=vin.millesime,
-                type_=vin.type,
-            ):
+            async for event in enrich_wine_stream(**wine_args):
                 t = event.get("type")
                 if t == "started":
                     yield json.dumps({"type": "started"}) + "\n"
@@ -162,24 +194,24 @@ async def enrich_vin_stream(objet_id: int, db: Session = Depends(get_db)):
                 }) + "\n"
                 return
 
-            vin.enrichment_summary = final.summary or None
-            vin.apogee_year_min = final.apogee_year_min
-            vin.apogee_year_max = final.apogee_year_max
-            vin.keeping_year_max = final.keeping_year_max
-            vin.pairings_ideal = ", ".join(final.pairings_ideal) or None
-            vin.pairings_possible = ", ".join(final.pairings_possible) or None
-            vin.enriched_at = datetime.utcnow()
-            vin.enrichment_source = ENRICHMENT_MODEL
-            db.commit()
-            db.refresh(obj)
-            broadcast_sync("objet", "updated", obj.id)
+            # The request-scoped `db` session is already CLOSED here:
+            # FastAPI >= 0.106 runs the teardown of yield-dependencies
+            # before the StreamingResponse body is iterated. Writing through
+            # it silently did nothing and db.refresh() raised, which is why
+            # the phone saw the summary stream and then "Échec". Persist with
+            # a fresh, short-lived session in the threadpool instead.
+            payload = await run_in_threadpool(_persist_enrichment, objet_id, final)
+            if payload is None:
+                yield json.dumps({
+                    "type": "error",
+                    "message": "Le vin a été supprimé pendant l'analyse.",
+                }, ensure_ascii=False) + "\n"
+                return
+            broadcast_sync("objet", "updated", objet_id)
 
             # Send the persisted ObjetOut as the terminal payload so the
             # client can drop the streaming dialog state and render the
             # final fiche.
-            payload = schemas.ObjetOut.model_validate(obj).model_dump(
-                mode="json"
-            )
             yield json.dumps({"type": "done", "objet": payload},
                              ensure_ascii=False) + "\n"
         except EnrichmentDisabled as exc:
