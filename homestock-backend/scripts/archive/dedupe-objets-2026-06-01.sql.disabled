@@ -1,0 +1,34 @@
+-- =============================================================================
+-- ARCHIVÉ — NE PAS EXÉCUTER.  (ARCHIVED — DO NOT RUN.)
+-- =============================================================================
+-- One-shot cleanup written for the 2026-06-01 export. It deleted objets by
+-- HARD-CODED ids. Ids are reused/renumbered (e.g. after a JSON import), so
+-- running it today would delete random, legitimate objects.
+--
+-- Kept only as a record of what was done. The DELETE statements are commented
+-- out AND the script aborts on its first line when fed to psql.
+-- If duplicates ever need cleaning again, write a new script that selects
+-- them by content (nom, emplacement_id, categorie…), take a backup first
+-- (scripts/backup.sh) and review the SELECT output before any DELETE.
+-- =============================================================================
+
+\set ON_ERROR_STOP on
+DO $$ BEGIN RAISE EXCEPTION 'dedupe-objets-2026-06-01.sql is archived: do not run it'; END $$;
+
+-- Original description:
+-- Removes the 11 duplicate objets identified in the 2026-06-01 export.
+-- For each pair (created by a fast double-tap on "Enregistrer"), keeps the
+-- row with the lower id and deletes the higher one.
+--
+-- BEGIN;
+-- DELETE FROM vins
+--  WHERE objet_id IN (6, 8, 14, 16, 18, 23, 25, 27, 29, 33, 35);
+-- DELETE FROM objets
+--  WHERE id IN (6, 8, 14, 16, 18, 23, 25, 27, 29, 33, 35);
+-- COMMIT;
+
+-- Read-only check, safe to run on its own: lists remaining duplicate groups.
+-- SELECT nom, emplacement_id, categorie, COUNT(*) c
+--   FROM objets
+--  GROUP BY nom, emplacement_id, categorie
+-- HAVING COUNT(*) > 1;

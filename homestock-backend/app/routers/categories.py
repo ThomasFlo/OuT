@@ -41,7 +41,18 @@ def list_categories(db: Session = Depends(get_db)):
         .order_by(models.Category.ordre, models.Category.id)
         .all()
     )
-    return [_with_count(db, c) for c in cats]
+    # One GROUP BY instead of one COUNT per category (same JSON output).
+    counts = dict(
+        db.query(models.Objet.categorie, func.count(models.Objet.id))
+        .group_by(models.Objet.categorie)
+        .all()
+    )
+    out = []
+    for cat in cats:
+        item = schemas.CategoryOut.model_validate(cat)
+        item.nb_objets = counts.get(cat.nom, 0)
+        out.append(item)
+    return out
 
 
 @router.post("", response_model=schemas.CategoryOut, status_code=201)

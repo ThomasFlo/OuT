@@ -13,9 +13,14 @@ EMBEDDING_SERVICE_URL = os.environ.get(
 )
 PHOTOS_DIR = os.environ.get("PHOTOS_DIR", "./photos")
 EMBEDDING_DIM = int(os.environ.get("EMBEDDING_DIM", "384"))
-# Minimum cosine similarity for a semantic match. Tuned empirically for the
-# multilingual MiniLM model (normalized embeddings); override via env if noisy.
-SEMANTIC_THRESHOLD = float(os.environ.get("SEMANTIC_THRESHOLD", "0.25"))
+# Minimum cosine similarity for a semantic match (multilingual MiniLM,
+# normalized embeddings). 0.4 everywhere (here, docker-compose.yml,
+# .env.example): it is the value production has always effectively run with,
+# because docker-compose injected 0.4 and overrode the old 0.25 code default.
+# Lower values let unrelated objects through, and since results are fused by
+# rank (RRF) — not by score — every semantic hit above the threshold shows up
+# in the results, so a loose threshold directly means noisier answers.
+SEMANTIC_THRESHOLD = float(os.environ.get("SEMANTIC_THRESHOLD", "0.4"))
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)

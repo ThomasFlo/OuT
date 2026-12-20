@@ -1,11 +1,11 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas
 from ..database import get_db
-from ..services.embedding import build_embedding_text, embed_one
+from ..services.embedding import embed_one, objet_embedding_text
 from ..services.websocket import broadcast_sync
 
 router = APIRouter(prefix="/objets", tags=["objets"])
@@ -14,11 +14,7 @@ log = logging.getLogger("homestock.objects")
 
 def _apply_embedding(obj: models.Objet) -> None:
     """(Re)generate the semantic vector from name + sous-cat + notes + category."""
-    text = build_embedding_text(
-        nom=obj.nom,
-        description=" ".join(p for p in [obj.sous_categorie, obj.notes] if p) or None,
-        categorie=obj.categorie,
-    )
+    text = objet_embedding_text(obj.nom, obj.sous_categorie, obj.notes, obj.categorie)
     vector = embed_one(text)
     if vector is not None:
         obj.nom_embedding = vector
@@ -55,9 +51,20 @@ def list_objets(
     zone_id: int | None = None,
     emplacement_id: int | None = None,
     categorie: str | None = None,
-    limit: int = 200,
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int | None = Query(None, ge=0),
     db: Session = Depends(get_db),
 ):
+    """List objects.
+
+    Paging contract (apps >= paging-aware build): call with ``?limit=500&offset=0``,
+    then ``offset=500``, ``offset=1000``… until a page returns fewer than
+    ``limit`` items. When ``offset`` is given the order is ``id ASC``, which is
+    stable across pages even while objects are being edited.
+
+    Without ``offset`` (older APKs call plain ``GET /objets``) the historical
+    behaviour is kept: most recently modified first, ``limit`` 200.
+    """
     query = db.query(models.Objet).options(
         joinedload(models.Objet.emplacement), joinedload(models.Objet.vin)
     )
@@ -69,6 +76,8 @@ def list_objets(
         )
     if categorie:
         query = query.filter(models.Objet.categorie == categorie)
+    if offset is not None:
+        return query.order_by(models.Objet.id.asc()).offset(offset).limit(limit).all()
     return query.order_by(models.Objet.date_modification.desc()).limit(limit).all()
 
 

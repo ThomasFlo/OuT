@@ -1,8 +1,28 @@
+# HomeStock stack. DATA SAFETY: the named volumes below hold the only copy of
+# the inventory and photos. Never rename them, never add a top-level `name:`
+# (the compose project name, derived from this directory, prefixes the real
+# volume names), and never run `down -v` or `volume prune`.
+
+# Log rotation shared by every service: without it the json-file logs grow
+# forever on the NAS system partition.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   homestock-db:
     image: pgvector/pgvector:pg15
     container_name: homestock-db
-    restart: unless-stopped
+    restart: always
+    # Under memory pressure (8 GB NAS + a local LLM), make the kernel OOM
+    # killer pick anything but the database.
+    oom_score_adj: -800
+    # Give PostgreSQL time for a clean shutdown (checkpoint) on stop/recreate
+    # instead of the default 10 s before SIGKILL.
+    stop_grace_period: 60s
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-homestock}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-homestock}
@@ -23,7 +43,9 @@ services:
       context: ./embeddings
       dockerfile: Dockerfile
     container_name: homestock-embeddings
-    restart: unless-stopped
+    restart: always
+    mem_limit: ${EMBEDDINGS_MEM_LIMIT:-1500m}
+    logging: *default-logging
     environment:
       MODEL_NAME: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
     volumes:
@@ -46,25 +68,41 @@ services:
   # context so the guide fits with plenty of headroom.
   # Bump to OLLAMA_MODEL=mistral:7b-instruct on a 12+ GB NAS for richer
   # French sommelier output, or qwen2.5:14b on a 16+ GB NAS.
+  # mem_limit / cpus cap the LLM so it can never starve the database and the
+  # API (raise OLLAMA_MEM_LIMIT together with a bigger model). OLLAMA_CPUS
+  # defaults to 0 (= no CPU cap) so the stack always starts; set it to
+  # nproc-1 in .env. It must not exceed the core count or the container
+  # will not start.
   homestock-ollama:
-    image: ollama/ollama:latest
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     container_name: homestock-ollama
-    restart: unless-stopped
+    restart: always
+    init: true
+    mem_limit: ${OLLAMA_MEM_LIMIT:-3g}
+    cpus: ${OLLAMA_CPUS:-0}
+    logging: *default-logging
     volumes:
       - homestock-ollama-models:/root/.ollama
     environment:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      # One request and one model in RAM at a time: the NAS cannot afford two
+      # KV caches or two models.
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
     entrypoint: /bin/sh
     command:
       - -c
       - |
-        ollama serve &
-        SERVE_PID=$$!
-        # Wait for the daemon to accept commands, then pull the model. This
-        # is idempotent — if the volume already has it, the pull is a no-op.
-        until ollama list >/dev/null 2>&1; do sleep 1; done
-        ollama pull "$$OLLAMA_MODEL" || echo "Pull failed, will retry on demand"
-        wait $$SERVE_PID
+        M="$$OLLAMA_MODEL"
+        # Background helper: once the daemon answers, pull the model only if
+        # the volume does not already have it (no network, no re-download on
+        # every restart).
+        (
+          until ollama list >/dev/null 2>&1; do sleep 1; done
+          ollama show "$$M" >/dev/null 2>&1 || ollama pull "$$M" || echo "Pull of $$M failed, will retry on demand"
+        ) &
+        # exec: the daemon replaces the shell so `docker stop` signals reach it.
+        exec ollama serve
     healthcheck:
       test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
       interval: 15s
@@ -79,12 +117,16 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: homestock-api
-    restart: unless-stopped
+    restart: always
+    logging: *default-logging
     depends_on:
       homestock-db:
         condition: service_healthy
+      # service_started (not healthy): the API must come up even while the
+      # embeddings model is still loading; search falls back to full-text and
+      # a background task fills the missing vectors once it is ready.
       homestock-embeddings:
-        condition: service_healthy
+        condition: service_started
       homestock-ollama:
         condition: service_started
     environment:
@@ -92,11 +134,23 @@ services:
       EMBEDDING_SERVICE_URL: http://homestock-embeddings:9000
       PHOTOS_DIR: /data/photos
       EMBEDDING_DIM: "384"
+      # Same default as app/database.py and .env.example (see the comment there).
       SEMANTIC_THRESHOLD: ${SEMANTIC_THRESHOLD:-0.4}
+      # Embedding call timeouts: short for interactive search (falls back to
+      # full-text + fuzzy), long for indexing objects.
+      SEARCH_EMBEDDING_TIMEOUT_S: ${SEARCH_EMBEDDING_TIMEOUT_S:-3}
+      EMBEDDING_TIMEOUT_S: ${EMBEDDING_TIMEOUT_S:-30}
       # Local LLM used by the wine enrichment endpoint. Leave OLLAMA_BASE_URL
       # blank to disable enrichment entirely (the endpoint will return 503).
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://homestock-ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      # Wine-enrichment LLM tuning (read by app/services/wine_enrichment.py):
+      # how long Ollama keeps the model in RAM after a call, the overall
+      # deadline of one enrichment, and the CPU threads per inference
+      # (empty = Ollama's own default).
+      LLM_KEEP_ALIVE: ${LLM_KEEP_ALIVE:-30m}
+      LLM_DEADLINE_S: ${LLM_DEADLINE_S:-170}
+      LLM_NUM_THREAD: ${LLM_NUM_THREAD:-}
     ports:
       - "${API_PORT:-8080}:8000"
     volumes:
@@ -104,6 +158,12 @@ services:
       # Bind-mount the published Android APK (+ version.json) so a release
       # can be dropped in without rebuilding the container.
       - ./apk:/app/apk:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     networks:
       - homestock-net
 

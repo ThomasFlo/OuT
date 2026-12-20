@@ -26,7 +26,19 @@ def list_emplacements(zone_id: int | None = None, db: Session = Depends(get_db))
     if zone_id is not None:
         query = query.filter(models.Emplacement.zone_id == zone_id)
     emps = query.order_by(models.Emplacement.nom_emplacement).all()
-    return [_with_count(db, e) for e in emps]
+    # One GROUP BY instead of one COUNT per emplacement (same JSON output).
+    counts_q = db.query(models.Objet.emplacement_id, func.count(models.Objet.id))
+    if zone_id is not None:
+        counts_q = counts_q.join(
+            models.Emplacement, models.Objet.emplacement_id == models.Emplacement.id
+        ).filter(models.Emplacement.zone_id == zone_id)
+    counts = dict(counts_q.group_by(models.Objet.emplacement_id).all())
+    out = []
+    for emp in emps:
+        item = schemas.EmplacementOut.model_validate(emp)
+        item.nb_objets = counts.get(emp.id, 0)
+        out.append(item)
+    return out
 
 
 @router.post("", response_model=schemas.EmplacementOut, status_code=201)

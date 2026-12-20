@@ -31,7 +31,25 @@ def _with_count(db: Session, zone: models.Zone) -> schemas.ZoneOut:
 @router.get("", response_model=list[schemas.ZoneOut])
 def list_zones(db: Session = Depends(get_db)):
     zones = db.query(models.Zone).order_by(models.Zone.ordre, models.Zone.id).all()
-    return [_with_count(db, z) for z in zones]
+    # Two GROUP BY queries instead of 2 COUNTs per zone (same JSON output).
+    nb_emp = dict(
+        db.query(models.Emplacement.zone_id, func.count(models.Emplacement.id))
+        .group_by(models.Emplacement.zone_id)
+        .all()
+    )
+    nb_obj = dict(
+        db.query(models.Emplacement.zone_id, func.count(models.Objet.id))
+        .join(models.Objet, models.Objet.emplacement_id == models.Emplacement.id)
+        .group_by(models.Emplacement.zone_id)
+        .all()
+    )
+    out = []
+    for zone in zones:
+        item = schemas.ZoneOut.model_validate(zone)
+        item.nb_objets = nb_obj.get(zone.id, 0)
+        item.nb_emplacements = nb_emp.get(zone.id, 0)
+        out.append(item)
+    return out
 
 
 @router.post("", response_model=schemas.ZoneOut, status_code=201)
