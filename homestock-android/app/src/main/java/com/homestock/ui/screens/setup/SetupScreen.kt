@@ -1,5 +1,7 @@
 package com.homestock.ui.screens.setup
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,19 +26,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.homestock.ui.components.needsNotificationPermission
 
 @Composable
 fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
-    var host by remember { mutableStateOf("192.168.1.100") }
+    var host by remember { mutableStateOf("192.168.1.3") }
     var port by remember { mutableStateOf("8080") }
     var user1 by remember { mutableStateOf("") }
     var user2 by remember { mutableStateOf("") }
     var currentUser by remember { mutableStateOf("") }
     val testResult by viewModel.testResult.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val context = LocalContext.current
+    // Ask for the notification permission (Android 13+) only once per visit:
+    // whatever the answer, setup completes — notifications are optional.
+    var notifAsked by remember { mutableStateOf(false) }
+
+    fun finishSetup() {
+        viewModel.completeSetup(
+            host = host,
+            port = port.toIntOrNull() ?: 8080,
+            user1 = user1.ifBlank { "Utilisateur 1" },
+            user2 = user2.ifBlank { "Utilisateur 2" },
+            currentUser = currentUser.ifBlank { user1.ifBlank { "Utilisateur 1" } },
+        )
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ -> finishSetup() }
 
     Column(
         modifier = Modifier
@@ -46,7 +68,7 @@ fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(24.dp))
-        Text("Bienvenue dans HomeStock", style = MaterialTheme.typography.headlineMedium)
+        Text("Bienvenue dans oùT", style = MaterialTheme.typography.headlineMedium)
         Text(
             "Configurez la connexion à votre NAS et les deux profils.",
             style = MaterialTheme.typography.bodyMedium,
@@ -56,16 +78,27 @@ fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
 
         Text("Serveur NAS", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
-            value = host, onValueChange = { host = it },
+            value = host,
+            onValueChange = { host = it; viewModel.clearError() },
             label = { Text("Adresse IP du NAS") },
+            isError = error != null,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            value = port, onValueChange = { port = it.filter(Char::isDigit) },
+            value = port,
+            onValueChange = { port = it.filter(Char::isDigit); viewModel.clearError() },
             label = { Text("Port") },
+            isError = error != null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
         )
+        error?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = {
                 viewModel.testConnection(host, port.toIntOrNull() ?: 8080)
@@ -108,13 +141,12 @@ fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = {
-                viewModel.completeSetup(
-                    host = host,
-                    port = port.toIntOrNull() ?: 8080,
-                    user1 = user1.ifBlank { "Utilisateur 1" },
-                    user2 = user2.ifBlank { "Utilisateur 2" },
-                    currentUser = currentUser.ifBlank { user1.ifBlank { "Utilisateur 1" } },
-                )
+                if (!notifAsked && needsNotificationPermission(context)) {
+                    notifAsked = true
+                    notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    finishSetup()
+                }
             },
             enabled = host.isNotBlank() && user1.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),

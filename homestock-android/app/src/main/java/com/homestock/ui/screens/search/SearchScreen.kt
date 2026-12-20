@@ -2,42 +2,56 @@ package com.homestock.ui.screens.search
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.homestock.ui.components.ConnectionDot
 import com.homestock.ui.components.MicButton
 import com.homestock.ui.components.ObjetResultCard
 import com.homestock.ui.components.SectionHeader
+import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneCard
 import com.homestock.ui.components.rememberConfirmHaptic
+import com.homestock.ui.components.showWithSettingsAction
+import kotlinx.coroutines.launch
+
+/** Bottom space so the "Ajouter" FAB never hides the last card. */
+private val FabClearance = PaddingValues(bottom = 88.dp)
 
 @Composable
 fun SearchScreen(
@@ -47,6 +61,8 @@ fun SearchScreen(
     onAdd: () -> Unit,
     onAddVoice: (String?, Long?, String?, Int?) -> Unit,
     onRetrySync: () -> Unit,
+    startVoice: Boolean = false,
+    onVoiceStartConsumed: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -58,6 +74,14 @@ fun SearchScreen(
     val voiceLang by viewModel.voiceLanguage.collectAsStateWithLifecycle()
     val debugMode by viewModel.debugMode.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Launched from the "Où est… ?" shortcut: whatever is said is treated as
+    // a "où est X ?" lookup (spoken answer + fiche), even without the
+    // "où est" prefix.
+    var shortcutWhereIs by remember { mutableStateOf(false) }
 
     // Voice "où est X" emits a one-shot localId to navigate into the fiche
     // after speaking the location aloud.
@@ -67,7 +91,7 @@ fun SearchScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            // Header with connection status.
+            // Header with connection / sync status.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -79,10 +103,10 @@ fun SearchScreen(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Spacer(Modifier.weight(1f))
-                ConnectionDot(connected)
+                SyncStatusChip(connected = connected, onRetry = onRetrySync)
             }
 
-            // Prominent search bar with mic.
+            // Prominent search bar with clear + mic.
             OutlinedTextField(
                 value = query,
                 onValueChange = viewModel::onQueryChange,
@@ -92,22 +116,55 @@ fun SearchScreen(
                 placeholder = { Text("Rechercher un objet…") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
-                    MicButton(
-                        language = voiceLang,
-                        onResult = { text ->
-                            confirmHaptic()
-                            when (val intent = viewModel.classifyVoice(text)) {
-                                is VoiceIntent.Search -> viewModel.search(intent.query)
-                                is VoiceIntent.WhereIs -> viewModel.whereIs(intent.query)
-                                is VoiceIntent.Add -> onAddVoice(
-                                    intent.command.nom,
-                                    intent.command.zoneId,
-                                    intent.command.emplacement,
-                                    intent.command.quantite,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Effacer la recherche",
                                 )
                             }
-                        },
-                    )
+                        }
+                        MicButton(
+                            language = voiceLang,
+                            autoStart = startVoice,
+                            onAutoStartConsumed = {
+                                shortcutWhereIs = true
+                                onVoiceStartConsumed()
+                            },
+                            onResult = { text ->
+                                confirmHaptic()
+                                val intent = viewModel.classifyVoice(text)
+                                val fromShortcut = shortcutWhereIs
+                                shortcutWhereIs = false
+                                when {
+                                    fromShortcut && intent is VoiceIntent.Search ->
+                                        viewModel.whereIs(text)
+                                    intent is VoiceIntent.Search -> viewModel.search(intent.query)
+                                    intent is VoiceIntent.WhereIs -> viewModel.whereIs(intent.query)
+                                    intent is VoiceIntent.Add -> onAddVoice(
+                                        intent.command.nom,
+                                        intent.command.zoneId,
+                                        intent.command.emplacement,
+                                        intent.command.quantite,
+                                    )
+                                }
+                            },
+                            onError = { message ->
+                                shortcutWhereIs = false
+                                scope.launch { snackbarHostState.showSnackbar(message) }
+                            },
+                            onPermissionDenied = {
+                                shortcutWhereIs = false
+                                scope.launch {
+                                    snackbarHostState.showWithSettingsAction(
+                                        context,
+                                        "Autorisez le micro pour la recherche vocale.",
+                                    )
+                                }
+                            },
+                        )
+                    }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -130,6 +187,13 @@ fun SearchScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
+        )
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 80.dp),
         )
     }
 }
@@ -154,7 +218,7 @@ private fun SearchResults(
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = FabClearance) {
         items(results) { r ->
             ObjetResultCard(
                 nom = r.objet.nom,
@@ -187,7 +251,7 @@ private fun Dashboard(
     onObjet: (Long) -> Unit,
     onZone: (Long) -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = FabClearance) {
         if (expiring.isNotEmpty()) {
             item { SectionHeader("Bientôt périmés") }
             items(expiring) { o ->
@@ -214,7 +278,7 @@ private fun Dashboard(
         }
         item { SectionHeader("Zones") }
         items(zones) { z ->
-            ZoneCard(z.nom, z.couleur, z.nbObjets, onClick = { onZone(z.id) })
+            ZoneCard(z.nom, z.couleur, z.nbObjets, onClick = { onZone(z.id) }, icone = z.icone)
         }
     }
 }

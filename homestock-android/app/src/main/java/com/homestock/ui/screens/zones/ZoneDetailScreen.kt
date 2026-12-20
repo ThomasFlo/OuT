@@ -1,10 +1,12 @@
 package com.homestock.ui.screens.zones
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
@@ -25,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +37,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -40,12 +47,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
@@ -53,18 +63,20 @@ import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.data.local.EmplacementEntity
 import com.homestock.ui.components.CameraCapture
-import com.homestock.ui.components.ConnectionDot
 import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.ObjetResultCard
 import com.homestock.ui.components.PhotoThumbnail
-import com.homestock.ui.components.SectionHeader
+import com.homestock.ui.components.SyncStatusChip
+import com.homestock.ui.components.showWithSettingsAction
 import com.homestock.util.matchesAllTerms
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun ZoneDetailScreen(
     onBack: () -> Unit,
     onObjet: (Long) -> Unit,
+    onAddHere: (zoneId: Long, emplacementId: Long?) -> Unit = { _, _ -> },
     connected: Boolean = true,
     viewModel: ZoneDetailViewModel = hiltViewModel(),
 ) {
@@ -79,7 +91,23 @@ fun ZoneDetailScreen(
     var searchQuery by remember { mutableStateOf("") }
     var confirmDeleteEmp by remember { mutableStateOf<EmplacementEntity?>(null) }
     var capturingPhoto by remember { mutableStateOf(false) }
-    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA)
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
+        if (!granted) {
+            // Reset so the "Caméra" button of the dialog works again.
+            capturingPhoto = false
+            scope.launch {
+                snackbarHostState.showWithSettingsAction(
+                    context,
+                    "Autorisez la caméra pour photographier l'emplacement.",
+                )
+            }
+        }
+    }
+
+    // Back while the camera overlay is open closes it (back to the dialog).
+    BackHandler(enabled = capturingPhoto) { capturingPhoto = false }
 
     LaunchedEffect(message) {
         message?.let {
@@ -97,10 +125,13 @@ fun ZoneDetailScreen(
     // Full-screen camera, shown when the user taps "Photo" inside the draft
     // dialog. On capture we hand the bytes to the VM and return to the dialog.
     if (capturingPhoto && cameraPermission.status.isGranted) {
-        CameraCapture(onCaptured = { bytes ->
-            viewModel.uploadDraftPhoto(bytes)
-            capturingPhoto = false
-        })
+        CameraCapture(
+            onCaptured = { bytes ->
+                viewModel.uploadDraftPhoto(bytes)
+                capturingPhoto = false
+            },
+            onClose = { capturingPhoto = false },
+        )
         return
     }
 
@@ -117,19 +148,32 @@ fun ZoneDetailScreen(
     val grouped = filtered.groupBy { it.emplacementId }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(zoneNom) },
+                title = { Text(zoneNom, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
-                actions = { ConnectionDot(connected, Modifier.padding(end = 12.dp)) },
+                actions = { SyncStatusChip(Modifier.padding(end = 12.dp), connected = connected) },
+            )
+        },
+        floatingActionButton = {
+            // "Ajouter ici": opens the add flow with this zone preselected.
+            ExtendedFloatingActionButton(
+                onClick = { onAddHere(viewModel.zoneId, null) },
+                icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                text = { Text("Ajouter ici") },
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            // Room for the FAB below the last card.
+            contentPadding = PaddingValues(bottom = 88.dp),
+        ) {
             item {
                 OutlinedTextField(
                     value = searchQuery,
@@ -137,6 +181,13 @@ fun ZoneDetailScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     placeholder = { Text("Rechercher dans cette zone…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Effacer la recherche")
+                            }
+                        }
+                    },
                     singleLine = true,
                 )
             }
@@ -218,17 +269,45 @@ fun ZoneDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = { onAddHere(viewModel.zoneId, emp.id) }) {
+                        Icon(
+                            Icons.Filled.AddCircleOutline,
+                            contentDescription = "Ajouter un objet dans ${emp.nomEmplacement}",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Icon(
                         Icons.Filled.Edit,
-                        contentDescription = "Modifier",
+                        contentDescription = "Modifier ${emp.nomEmplacement}",
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
 
             grouped.forEach { (empId, items) ->
-                item { SectionHeader(empName[empId] ?: "Emplacement") }
+                item {
+                    // Section header + "Ajouter ici" for this emplacement.
+                    val name = empName[empId] ?: "Emplacement"
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onAddHere(viewModel.zoneId, empId) }) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Ajouter ici")
+                        }
+                    }
+                }
                 items(items) { o ->
                     ObjetResultCard(
                         nom = o.nom, categorie = o.categorie,
@@ -304,6 +383,8 @@ private fun EmplacementDraftDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        // A stray tap outside must not throw away a typed name / photo.
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (isEditing) "Modifier l'emplacement" else "Nouvel emplacement") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -324,7 +405,11 @@ private fun EmplacementDraftDialog(
                     if (draft.uploading) {
                         CircularProgressIndicator(Modifier.size(40.dp))
                     } else if (!photoUrl.isNullOrBlank()) {
-                        PhotoThumbnail(photoUrl, size = 56)
+                        PhotoThumbnail(
+                            photoUrl,
+                            size = 56,
+                            contentDescription = "Agrandir la photo de l'emplacement",
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {

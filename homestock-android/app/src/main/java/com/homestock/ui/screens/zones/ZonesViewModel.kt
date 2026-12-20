@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.homestock.data.local.EmplacementEntity
 import com.homestock.data.local.ObjetEntity
 import com.homestock.data.local.ZoneEntity
+import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.repository.HomeStockRepository
+import com.homestock.ui.components.relativePhotoPath
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,10 +96,16 @@ class ZoneDetailViewModel @Inject constructor(
         _draft.value = current.copy(uploading = true)
         viewModelScope.launch {
             val url = repository.uploadPhoto(bytes)
+            if (url == null) {
+                // Keep the previous photo — a failed upload must not erase it.
+                _draft.value = _draft.value?.copy(uploading = false)
+                _message.value = "L'envoi de la photo a échoué (NAS injoignable ?). " +
+                    "La photo précédente est conservée."
+                return@launch
+            }
             // Persist the relative path (strip the base URL) for portability,
             // matching how object photos are stored.
-            val relative = url?.substringAfter("/photos/")?.let { "/photos/$it" } ?: url
-            _draft.value = _draft.value?.copy(photoUrl = relative, uploading = false)
+            _draft.value = _draft.value?.copy(photoUrl = relativePhotoPath(url), uploading = false)
         }
     }
 
@@ -133,7 +141,7 @@ class ZoneDetailViewModel @Inject constructor(
                 }
             }
             result.onSuccess { _message.value = it; _draft.value = null }
-                .onFailure { _message.value = "Échec : ${it.message}" }
+                .onFailure { _message.value = "Échec : ${errorText(it)}" }
         }
     }
 
@@ -143,7 +151,7 @@ class ZoneDetailViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.deleteEmplacement(emp.id) }
                 .onSuccess { _message.value = "Emplacement supprimé" }
-                .onFailure { _message.value = "Suppression refusée : ${it.message}" }
+                .onFailure { _message.value = "Suppression refusée : ${errorText(it)}" }
         }
     }
 
@@ -152,9 +160,12 @@ class ZoneDetailViewModel @Inject constructor(
             runCatching {
                 repository.migrateEmplacement(source.id, targetEmpId, deleteSource = true)
             }.onSuccess { _message.value = "Emplacement supprimé, contenu transféré" }
-                .onFailure { _message.value = "Migration échouée : ${it.message}" }
+                .onFailure { _message.value = "Migration échouée : ${errorText(it)}" }
         }
     }
+
+    private fun errorText(e: Throwable): String =
+        apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"
 
     /** Local count of objets attached to [empId], for dialog wording. */
     suspend fun objetsCount(empId: Long): Int = repository.countObjetsForEmplacement(empId)

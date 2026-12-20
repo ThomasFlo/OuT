@@ -32,8 +32,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,11 +51,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import com.homestock.ui.components.EnlargeableImage
 import com.homestock.domain.model.Categories
 import com.homestock.ui.components.ConfirmDialog
-import com.homestock.ui.components.ConnectionDot
+import com.homestock.ui.components.StaticChip
+import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneIcons
 import com.homestock.ui.components.parseColor
 import com.homestock.ui.components.rememberConfirmHaptic
@@ -81,8 +88,23 @@ fun ObjetDetailScreen(
     val objet = state.objet
     val confirmHaptic = rememberConfirmHaptic()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showOpenBottleConfirm by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    // The object was deleted (here, from the editor, or on the other phone):
+    // leave the stale fiche. Waiting for RESUMED makes sure we pop this
+    // screen and not whatever is on top of it.
+    LaunchedEffect(state.deleted, lifecycleState) {
+        if (state.deleted && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) onBack()
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             androidx.compose.material3.TopAppBar(
                 title = { Text(objet?.nom ?: "Objet") },
@@ -92,14 +114,16 @@ fun ObjetDetailScreen(
                     }
                 },
                 actions = {
-                    ConnectionDot(connected, Modifier.padding(end = 8.dp))
+                    SyncStatusChip(Modifier.padding(end = 8.dp), connected = connected)
                     objet?.let { o ->
                         IconButton(onClick = { onEdit(o.localId) }) {
                             Icon(Icons.Filled.Edit, contentDescription = "Modifier")
                         }
                     }
-                    IconButton(onClick = { showDeleteConfirm = true }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Supprimer")
+                    if (objet != null) {
+                        IconButton(onClick = { showDeleteConfirm = true }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Supprimer")
+                        }
                     }
                 },
             )
@@ -167,7 +191,10 @@ fun ObjetDetailScreen(
                     enrichment = state.vinEnrichment,
                     enriching = state.enriching,
                     streamingSummary = state.streamingSummary,
-                    onOpenBottle = { confirmHaptic(); viewModel.openBottle() },
+                    streamingWindow = state.streamingWindow,
+                    enrichStatus = state.enrichStatus,
+                    openingBottle = state.openingBottle,
+                    onOpenBottle = { showOpenBottleConfirm = true },
                     onEnrich = { viewModel.enrichWine() },
                 )
             }
@@ -194,9 +221,25 @@ fun ObjetDetailScreen(
             onConfirm = {
                 confirmHaptic()
                 showDeleteConfirm = false
-                viewModel.delete(onBack)
+                viewModel.delete()
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+
+    if (showOpenBottleConfirm && objet != null) {
+        val left = (objet.vinNombreBouteilles ?: 0) - 1
+        ConfirmDialog(
+            title = "Déboucher une bouteille ?",
+            message = "« ${objet.vinAppellation ?: objet.nom} » : il en restera " +
+                "${left.coerceAtLeast(0)}.",
+            confirmLabel = "Déboucher",
+            onConfirm = {
+                confirmHaptic()
+                showOpenBottleConfirm = false
+                viewModel.openBottle()
+            },
+            onDismiss = { showOpenBottleConfirm = false },
         )
     }
 }
@@ -388,6 +431,9 @@ private fun WineCard(
     enrichment: com.homestock.data.remote.dto.VinDto?,
     enriching: Boolean,
     streamingSummary: String?,
+    streamingWindow: StreamedWindow?,
+    enrichStatus: String?,
+    openingBottle: Boolean,
     onOpenBottle: () -> Unit,
     onEnrich: () -> Unit,
 ) {
@@ -407,6 +453,25 @@ private fun WineCard(
             millesime?.let { DetailRow("Millésime", it.toString()) }
             type?.takeIf { it.isNotBlank() }?.let { DetailRow("Type", it) }
             bouteilles?.let { DetailRow("Bouteilles restantes", it.toString()) }
+
+            // Progress line (queued / thinking) until the first words arrive.
+            if (enriching && !enrichStatus.isNullOrBlank()) {
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    enrichStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+
+            // The drinking window is sent before the text: show it at once.
+            if (enriching && streamingWindow != null) {
+                DrinkingWindowRows(
+                    apogeeMin = streamingWindow.apogeeMin,
+                    apogeeMax = streamingWindow.apogeeMax,
+                    keepMax = streamingWindow.keepMax,
+                )
+            }
 
             // While analysing, show the sommelier sentence as Llama types it.
             // The blinking cursor "▍" gives a visible "currently typing" cue.
@@ -429,51 +494,38 @@ private fun WineCard(
                     )
                 }
                 // Break the three drinking dates out as separate rows so the
-                // user can read each one at a glance. We label them in the
-                // order the user thinks about them: "à partir de quand",
-                // "fenêtre idéale", "ne plus boire après".
-                e.apogeeYearMin?.let { DetailRow("À boire à partir de", it.toString()) }
-                val apogeeRange = when {
-                    e.apogeeYearMin != null && e.apogeeYearMax != null &&
-                        e.apogeeYearMin != e.apogeeYearMax ->
-                            "${e.apogeeYearMin} – ${e.apogeeYearMax}"
-                    e.apogeeYearMax != null && e.apogeeYearMin == null ->
-                        "jusqu'à ${e.apogeeYearMax}"
-                    e.apogeeYearMin != null && e.apogeeYearMin == e.apogeeYearMax ->
-                        e.apogeeYearMin.toString()
-                    else -> null
+                // user can read each one at a glance. While a new analysis
+                // streams, its own window (above) replaces these.
+                if (!(enriching && streamingWindow != null)) {
+                    DrinkingWindowRows(
+                        apogeeMin = e.apogeeYearMin,
+                        apogeeMax = e.apogeeYearMax,
+                        keepMax = e.keepingYearMax,
+                    )
                 }
-                apogeeRange?.let { DetailRow("Fenêtre d'apogée", it) }
-                e.keepingYearMax?.let { DetailRow("À boire avant", it.toString()) }
 
+                // Pairings are information, not actions: plain labels (no
+                // click target that does nothing).
                 e.pairingsIdeal?.takeIf { it.isNotBlank() }?.let {
                     Spacer(Modifier.size(4.dp))
-                    Text("Accords idéaux", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text("Accords idéaux", fontWeight = FontWeight.SemiBold)
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         it.split(",").map { p -> p.trim() }.filter { p -> p.isNotEmpty() }
-                            .forEach { dish ->
-                                androidx.compose.material3.SuggestionChip(
-                                    onClick = {},
-                                    label = { Text(dish) },
-                                )
-                            }
+                            .forEach { dish -> StaticChip(dish) }
                     }
                 }
                 e.pairingsPossible?.takeIf { it.isNotBlank() }?.let {
                     Spacer(Modifier.size(2.dp))
-                    Text("Aussi possible", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text("Aussi possible", fontWeight = FontWeight.SemiBold)
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         it.split(",").map { p -> p.trim() }.filter { p -> p.isNotEmpty() }
-                            .forEach { dish ->
-                                androidx.compose.material3.SuggestionChip(
-                                    onClick = {},
-                                    label = { Text(dish) },
-                                )
-                            }
+                            .forEach { dish -> StaticChip(dish) }
                     }
                 }
             }
@@ -483,8 +535,8 @@ private fun WineCard(
                 Button(
                     onClick = onOpenBottle,
                     modifier = Modifier.weight(1f),
-                    enabled = (bouteilles ?: 0) > 0,
-                ) { Text("Je débouche") }
+                    enabled = (bouteilles ?: 0) > 0 && !openingBottle,
+                ) { Text(if (openingBottle) "Débouchage…" else "Déboucher") }
                 androidx.compose.material3.OutlinedButton(
                     onClick = onEnrich,
                     modifier = Modifier.weight(1f),
@@ -503,6 +555,23 @@ private fun WineCard(
     }
 }
 
+/**
+ * The three drinking dates, labelled in the order the user thinks about
+ * them: "à partir de quand", "fenêtre idéale", "ne plus boire après".
+ */
+@Composable
+private fun DrinkingWindowRows(apogeeMin: Int?, apogeeMax: Int?, keepMax: Int?) {
+    apogeeMin?.let { DetailRow("À boire à partir de", it.toString()) }
+    val apogeeRange = when {
+        apogeeMin != null && apogeeMax != null && apogeeMin != apogeeMax ->
+            "$apogeeMin – $apogeeMax"
+        apogeeMax != null && apogeeMin == null -> "jusqu'à $apogeeMax"
+        apogeeMin != null && apogeeMin == apogeeMax -> apogeeMin.toString()
+        else -> null
+    }
+    apogeeRange?.let { DetailRow("Fenêtre d'apogée", it) }
+    keepMax?.let { DetailRow("À boire avant", it.toString()) }
+}
 
 @Composable
 private fun DetailRow(label: String, value: String) {

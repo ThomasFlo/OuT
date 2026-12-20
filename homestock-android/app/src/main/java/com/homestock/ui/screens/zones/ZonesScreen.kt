@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.homestock.ui.components.ConnectionDot
+import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneCard
 
 @Composable
@@ -40,7 +40,7 @@ fun ZonesScreen(
         ) {
             Text("Zones", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.weight(1f))
-            ConnectionDot(connected)
+            SyncStatusChip(connected = connected)
         }
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
             item {

@@ -3,6 +3,7 @@ package com.homestock.ui.screens.wine
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,18 +24,30 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.homestock.data.local.ObjetEntity
 import com.homestock.domain.model.WineTypes
-import com.homestock.ui.components.ConnectionDot
+import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.rememberConfirmHaptic
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,11 +63,39 @@ fun WineScreen(
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val typeFilter by viewModel.typeFilter.collectAsStateWithLifecycle()
     val priority by viewModel.priority.collectAsStateWithLifecycle()
+    val opening by viewModel.opening.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var confirmOpen by remember { mutableStateOf<ObjetEntity?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    // Back from a fiche (a bottle may have been opened or edited there):
+    // refresh the counters and the "à boire en priorité" list.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        var firstResume = true
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // The ViewModel already loaded both on creation.
+                if (firstResume) {
+                    firstResume = false
+                } else {
+                    viewModel.refreshStats()
+                    viewModel.refreshPriority()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val filtered = wines.filter { typeFilter == null || it.vinType == typeFilter }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Cave à vins") },
@@ -63,7 +104,7 @@ fun WineScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
-                actions = { ConnectionDot(connected, Modifier.padding(end = 12.dp)) },
+                actions = { SyncStatusChip(Modifier.padding(end = 12.dp), connected = connected) },
             )
         },
         floatingActionButton = {
@@ -79,7 +120,11 @@ fun WineScreen(
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            // Keep the last bottle clear of the "Ajouter une bouteille" FAB.
+            contentPadding = PaddingValues(bottom = 88.dp),
+        ) {
             if (priority.isNotEmpty()) {
                 item {
                     Text(
@@ -159,10 +204,15 @@ fun WineScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text("${wine.vinNombreBouteilles ?: 0} bouteille(s)")
+                            val count = wine.vinNombreBouteilles ?: 0
+                            val isOpening = wine.serverId != null && wine.serverId in opening
+                            Text("$count bouteille${if (count > 1) "s" else ""}")
                             Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { confirmHaptic(); viewModel.openBottle(wine) }) {
-                                Text("Déboucher")
+                            TextButton(
+                                onClick = { confirmOpen = wine },
+                                enabled = count > 0 && !isOpening,
+                            ) {
+                                Text(if (isOpening) "Débouchage…" else "Déboucher")
                             }
                         }
                     }
@@ -170,6 +220,34 @@ fun WineScreen(
             }
         }
     }
+
+    confirmOpen?.let { wine ->
+        OpenBottleDialog(
+            wine = wine,
+            onConfirm = {
+                confirmHaptic()
+                confirmOpen = null
+                viewModel.openBottle(wine)
+            },
+            onDismiss = { confirmOpen = null },
+        )
+    }
+}
+
+@Composable
+private fun OpenBottleDialog(
+    wine: ObjetEntity,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val left = ((wine.vinNombreBouteilles ?: 0) - 1).coerceAtLeast(0)
+    ConfirmDialog(
+        title = "Déboucher une bouteille ?",
+        message = "« ${wine.vinAppellation ?: wine.nom} » : il en restera $left.",
+        confirmLabel = "Déboucher",
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

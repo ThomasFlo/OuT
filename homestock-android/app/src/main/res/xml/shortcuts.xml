@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Long-press the oùT icon → "Où est… ?": MainActivity receives the
+         VOICE_SEARCH action, opens the search tab and starts the mic. -->
+    <shortcut
+        android:shortcutId="voice_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutShortLabel="@string/shortcut_voice_search_short"
+        android:shortcutLongLabel="@string/shortcut_voice_search_long"
+        android:shortcutDisabledMessage="@string/shortcut_voice_search_disabled">
+        <intent
+            android:action="com.homestock.action.VOICE_SEARCH"
+            android:targetPackage="com.homestock"
+            android:targetClass="com.homestock.MainActivity" />
+    </shortcut>
+</shortcuts>

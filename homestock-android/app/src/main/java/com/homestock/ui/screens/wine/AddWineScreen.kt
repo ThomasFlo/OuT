@@ -1,5 +1,6 @@
 package com.homestock.ui.screens.wine
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,6 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -35,9 +38,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -48,8 +53,11 @@ import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.CameraCapture
+import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.PhotoThumbnail
+import com.homestock.ui.components.showWithSettingsAction
+import kotlinx.coroutines.launch
 
 /**
  * Dedicated single-page form for adding a bottle to the cellar.
@@ -70,8 +78,34 @@ fun AddWineScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var capturingPhoto by remember { mutableStateOf(false) }
-    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA)
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
+        if (!granted) {
+            // Reset so the "Caméra" button works again on the next tap.
+            capturingPhoto = false
+            scope.launch {
+                snackbarHostState.showWithSettingsAction(
+                    context,
+                    "Autorisez la caméra pour photographier la bouteille.",
+                )
+            }
+        }
+    }
+
+    // Back: close the camera first, then ask before dropping typed input.
+    fun requestBack() {
+        when {
+            capturingPhoto -> capturingPhoto = false
+            viewModel.hasUnsavedChanges() -> showDiscardConfirm = true
+            else -> onDone()
+        }
+    }
+
+    BackHandler { requestBack() }
 
     LaunchedEffect(capturingPhoto) {
         if (capturingPhoto && !cameraPermission.status.isGranted) {
@@ -79,19 +113,23 @@ fun AddWineScreen(
         }
     }
     if (capturingPhoto && cameraPermission.status.isGranted) {
-        CameraCapture(onCaptured = { bytes ->
-            viewModel.uploadPhoto(bytes)
-            capturingPhoto = false
-        })
+        CameraCapture(
+            onCaptured = { bytes ->
+                viewModel.uploadPhoto(bytes)
+                capturingPhoto = false
+            },
+            onClose = { capturingPhoto = false },
+        )
         return
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Ajouter une bouteille") },
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
@@ -107,7 +145,13 @@ fun AddWineScreen(
                     enabled = !state.saving && !state.uploading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (state.saving) "Enregistrement…" else "Enregistrer la bouteille")
+                    Text(
+                        when {
+                            state.saving -> "Enregistrement…"
+                            state.uploading -> "Envoi de la photo…"
+                            else -> "Enregistrer la bouteille"
+                        },
+                    )
                 }
             }
         },
@@ -242,6 +286,21 @@ fun AddWineScreen(
 
             Spacer(Modifier.padding(8.dp))
         }
+    }
+
+    if (showDiscardConfirm) {
+        ConfirmDialog(
+            title = "Abandonner la saisie ?",
+            message = "Les informations de cette bouteille seront perdues.",
+            confirmLabel = "Abandonner",
+            dismissLabel = "Continuer",
+            destructive = true,
+            onConfirm = {
+                showDiscardConfirm = false
+                onDone()
+            },
+            onDismiss = { showDiscardConfirm = false },
+        )
     }
 }
 

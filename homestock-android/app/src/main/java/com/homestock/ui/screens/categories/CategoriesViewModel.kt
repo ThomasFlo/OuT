@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import java.net.URLDecoder
 import javax.inject.Inject
 
 data class CategoryObjet(
@@ -33,11 +32,12 @@ class CategoryDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    val categorie: String = savedStateHandle.get<String>("categorie")
-        ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
-        ?: "Autre"
+    // Navigation already decoded the argument once (Routes.categoryDetail
+    // encodes it once). A second URLDecoder pass would turn "+" into a space.
+    val categorie: String = savedStateHandle.get<String>("categorie") ?: "Autre"
 
-    val objets: StateFlow<List<CategoryObjet>> = combine(
+    /** null until Room has answered, so the empty state doesn't flash on open. */
+    val objets: StateFlow<List<CategoryObjet>?> = combine(
         repository.observeObjetsByCategorie(categorie),
         repository.observeAllEmplacements(),
         repository.observeZones(),
@@ -53,7 +53,7 @@ class CategoryDetailViewModel @Inject constructor(
                 emp?.photoUrl,
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun photoUrl(relative: String?): String? = repository.absolutePhotoUrl(relative)
 }

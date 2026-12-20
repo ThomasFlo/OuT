@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">oùT</string>
+    <!-- Launcher shortcut (long-press on the app icon). -->
+    <string name="shortcut_voice_search_short">Où est… ?</string>
+    <string name="shortcut_voice_search_long">Où est… ? (recherche vocale)</string>
+    <string name="shortcut_voice_search_disabled">Recherche vocale indisponible</string>
 </resources>

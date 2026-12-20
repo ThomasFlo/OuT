@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.homestock.data.local.EmplacementEntity
 import com.homestock.data.local.ObjetEntity
 import com.homestock.data.local.ZoneEntity
+import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.repository.HomeStockRepository
+import com.homestock.data.repository.ObjetNotSyncedException
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.Categories
+import com.homestock.ui.components.relativePhotoPath
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +79,9 @@ class AddWineViewModel @Inject constructor(
     private var currentUser: String = "Utilisateur 1"
     private val saveInFlight = AtomicBoolean(false)
 
+    /** Form as opened: anything different is unsaved input (back asks first). */
+    private var baseline: AddWineState = AddWineState()
+
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { currentUser = it.currentUser }
@@ -86,6 +92,12 @@ class AddWineViewModel @Inject constructor(
             selectedZone.value = preset
             _state.update { it.copy(zoneId = preset) }
         }
+        baseline = _state.value
+    }
+
+    fun hasUnsavedChanges(): Boolean {
+        fun AddWineState.comparable() = copy(saving = false, uploading = false, error = null)
+        return _state.value.comparable() != baseline.comparable()
     }
 
     fun update(transform: (AddWineState) -> AddWineState) = _state.update(transform)
@@ -101,10 +113,20 @@ class AddWineViewModel @Inject constructor(
 
     fun uploadPhoto(bytes: ByteArray) {
         viewModelScope.launch {
-            _state.update { it.copy(uploading = true) }
+            _state.update { it.copy(uploading = true, error = null) }
             val url = repository.uploadPhoto(bytes)
-            val relative = url?.substringAfter("/photos/")?.let { "/photos/$it" } ?: url
-            _state.update { it.copy(photoUrl = relative, uploading = false) }
+            if (url == null) {
+                // Keep the previous photo: a failed upload must not erase it.
+                _state.update {
+                    it.copy(
+                        uploading = false,
+                        error = "L'envoi de la photo a échoué (NAS injoignable ?). " +
+                            "La photo précédente est conservée, réessayez.",
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(photoUrl = relativePhotoPath(url), uploading = false) }
         }
     }
 
@@ -132,6 +154,10 @@ class AddWineViewModel @Inject constructor(
             _state.update { it.copy(error = "Zone et emplacement sont requis") }
             return
         }
+        if (s.uploading) {
+            _state.update { it.copy(error = "Patientez : la photo est en cours d'envoi.") }
+            return
+        }
         if (!saveInFlight.compareAndSet(false, true)) return
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
@@ -139,7 +165,7 @@ class AddWineViewModel @Inject constructor(
                 val result = runCatching {
                     val empId = s.emplacementId ?: repository.createEmplacement(
                         zoneId = s.zoneId,
-                        nom = s.newEmplacementNom,
+                        nom = s.newEmplacementNom.trim(),
                         description = null,
                         photoUrl = null,
                     ).id
@@ -148,7 +174,20 @@ class AddWineViewModel @Inject constructor(
                 result
                     .onSuccess { _state.update { it.copy(saving = false) }; onDone() }
                     .onFailure { e ->
-                        _state.update { it.copy(saving = false, error = e.message ?: "Erreur") }
+                        if (e is ObjetNotSyncedException) {
+                            // Stored on this phone, pending: it will reach the
+                            // NAS on the next sync (see the sync chip).
+                            _state.update { it.copy(saving = false) }
+                            onDone()
+                            return@onFailure
+                        }
+                        _state.update {
+                            it.copy(
+                                saving = false,
+                                error = apiErrorMessage(e, repository.nasAddress())
+                                    ?: "Erreur lors de l'enregistrement",
+                            )
+                        }
                     }
             } finally {
                 saveInFlight.set(false)
