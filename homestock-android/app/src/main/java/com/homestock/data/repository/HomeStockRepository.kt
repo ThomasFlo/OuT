@@ -15,6 +15,7 @@ import com.homestock.data.remote.ENRICH_STREAM_CLIENT
 import com.homestock.data.remote.ENRICH_STREAM_INTERRUPTED
 import com.homestock.data.remote.HostSelectionInterceptor
 import com.homestock.data.remote.RealtimeClient
+import com.homestock.data.remote.WINE_TIER_STANDARD
 import com.homestock.data.remote.WineEnrichEvent
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.CategoryDto
@@ -23,6 +24,7 @@ import com.homestock.data.remote.dto.EmplacementRequest
 import com.homestock.data.remote.dto.ObjetDto
 import com.homestock.data.remote.dto.SearchRequest
 import com.homestock.data.remote.dto.VinDto
+import com.homestock.data.remote.dto.WineEnrichInfoDto
 import com.homestock.data.remote.dto.WinePriorityDto
 import com.homestock.data.remote.dto.WineStats
 import com.homestock.data.remote.dto.ZoneRequest
@@ -631,10 +633,19 @@ class HomeStockRepository @Inject constructor(
      * event, a [WineEnrichEvent.Failed] is emitted. Throws only when the NAS
      * can't be reached at all (caller maps it with apiErrorMessage).
      *
+     * [tier] is "standard" (default), "pro", "extra" (1min.ai) or "local"
+     * (see [wineEnrichInfo]); an older server simply ignores it.
+     *
      * Uses a dedicated OkHttpClient (no call timeout, 60 s read timeout).
      */
-    fun enrichWineStream(objetServerId: Long): Flow<WineEnrichEvent> = channelFlow {
+    fun enrichWineStream(
+        objetServerId: Long,
+        tier: String = WINE_TIER_STANDARD,
+    ): Flow<WineEnrichEvent> = channelFlow {
         val url = "${host.baseHttpUrl()}/vins/$objetServerId/enrich/stream".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("tier", tier)
+            ?.build()
         if (url == null) {
             send(WineEnrichEvent.Failed("Adresse du NAS invalide : vérifie Paramètres → Serveur NAS."))
             return@channelFlow
@@ -694,6 +705,13 @@ class HomeStockRepository @Inject constructor(
         }
         return detail ?: "HTTP ${response.code} ${response.message}"
     }
+
+    /**
+     * Analysis tiers offered by the NAS with their estimated credits, or
+     * null when the NAS is unreachable or predates the tiers.
+     */
+    suspend fun wineEnrichInfo(): WineEnrichInfoDto? =
+        runCatching { api.wineEnrichInfo() }.getOrNull()
 
     /** Fetch the latest server VinDto for one objet (used by the wine fiche). */
     suspend fun fetchVinDto(objetServerId: Long): VinDto? =

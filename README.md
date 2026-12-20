@@ -50,7 +50,7 @@ Documentation interactive : `http://<IP_DU_NAS>:8080/docs`
 |-----------|------|
 | `homestock-db` | PostgreSQL 15 + pgvector + pg_trgm |
 | `homestock-embeddings` | Vectorisation (sentence-transformers), port interne 9000 |
-| `homestock-ollama` | LLM local (Llama 3.2 3B) pour l'enrichissement des vins, RAM/CPU plafonnés |
+| `homestock-ollama` | **Optionnel** (profil compose `local-llm`, arrêté par défaut) : LLM local (Llama 3.2 3B) du niveau d'analyse « local », déconseillé. Les analyses de vins passent par 1min.ai (`ONEMIN_API_KEY`, voir `.env.example`) |
 | `homestock-api` | API REST + WebSocket, exposé sur `API_PORT` |
 
 Au démarrage, l'API crée les tables et l'index GIN trigram, applique les
@@ -61,7 +61,7 @@ maison c'est rapide et aucun objet n'est manqué) ; une tâche de fond calcule l
 vecteurs manquants dès que le service d'embeddings répond.
 
 Tous les conteneurs redémarrent automatiquement (`restart: always`), leurs logs
-sont limités (3 × 10 Mo) et Ollama est plafonné (`OLLAMA_MEM_LIMIT`,
+sont limités (3 × 10 Mo) et Ollama, s'il est activé, est plafonné (`OLLAMA_MEM_LIMIT`,
 `OLLAMA_CPUS`, voir `.env.example` — `OLLAMA_CPUS` ne doit pas dépasser le
 nombre de cœurs du NAS).
 

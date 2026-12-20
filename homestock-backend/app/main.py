@@ -73,6 +73,7 @@ async def on_startup() -> None:
             "ALTER TABLE vins ADD COLUMN IF NOT EXISTS pairings_possible TEXT",
             "ALTER TABLE vins ADD COLUMN IF NOT EXISTS enriched_at TIMESTAMP",
             "ALTER TABLE vins ADD COLUMN IF NOT EXISTS enrichment_source VARCHAR(64)",
+            "ALTER TABLE vins ADD COLUMN IF NOT EXISTS enrichment_credits INTEGER",
         ):
             conn.execute(text(ddl))
     # Data-preserving schema fixes (see app/migrations.py): drops the old
@@ -109,10 +110,11 @@ async def on_startup() -> None:
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
 
-    # Pre-warm the wine-enrichment LLM so the user's first analyse doesn't
-    # pay the cold start to page the model into RAM. Runs in the background
-    # (retries with backoff, never blocks or fails startup); the reference
-    # is kept so the task isn't garbage-collected mid-flight.
+    # Pre-warm the optional local LLM (tier "local") so its first analysis
+    # doesn't pay the cold start, but only when the Ollama container is
+    # actually running (compose profile "local-llm", off by default). Runs
+    # in the background, never blocks or fails startup; the reference is
+    # kept so the task isn't garbage-collected mid-flight.
     prewarm = asyncio.create_task(_prewarm_ollama())
     _background_tasks.add(prewarm)
     prewarm.add_done_callback(_background_tasks.discard)
@@ -121,25 +123,47 @@ async def on_startup() -> None:
 
 
 async def _prewarm_ollama() -> None:
-    """Load the wine-enrichment model into Ollama's RAM at startup.
+    """Load the local wine-enrichment model into Ollama's RAM at startup.
+
+    Skipped unless the optional Ollama container answers: it is probed
+    (GET /api/tags, 1.5 s) a few times during the first ~minute, since it
+    may boot together with the API; if it never answers, nothing happens.
 
     Sends a 1-token /api/chat request with exactly the model, OPTIONS
     (num_ctx, num_thread) and keep_alive of a real analysis, plus its system
     prompt: any num_ctx difference makes Ollama reload the model on the
     first analysis (the old 512-vs-2048 pre-warm was wasted), and the shared
-    prompt prefix lands in Ollama's cache. Ollama is often still starting or
-    pulling the model when the API boots, so retry with backoff (5 s → 60 s)
-    for ~10 min. Never raises.
+    prompt prefix lands in Ollama's cache. Ollama may still be pulling the
+    model, so retry with backoff (5 s → 60 s) for ~10 min. Never raises.
     """
     import asyncio
     import time
 
     import httpx as _httpx
 
-    from .services.wine_enrichment import MODEL, ollama_base_url, prewarm_payload
+    from .services.wine_enrichment import (
+        MODEL,
+        ollama_available,
+        ollama_base_url,
+        prewarm_payload,
+    )
 
     base = ollama_base_url()
     if not base:
+        return
+    try:
+        for wait in (0.0, 5.0, 10.0, 20.0, 30.0):
+            if wait:
+                await asyncio.sleep(wait)
+            if await ollama_available(use_cache=False):
+                break
+        else:
+            log.info("Ollama not running (optional, compose profile local-llm): no pre-warm")
+            return
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — must never crash startup
+        log.warning("Ollama probe failed: %s: %s", type(exc).__name__, exc)
         return
     payload = prewarm_payload()
     give_up_at = time.monotonic() + 600.0

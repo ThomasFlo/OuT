@@ -1,24 +1,33 @@
-"""Wine enrichment: deterministic drinking window + short local-LLM note.
+"""Wine enrichment: drinking window + sommelier note + food pairings.
 
-Two halves:
+The user picks a tier for each analysis (``?tier=``, default ``standard``):
 
-* ``compute_window()`` is pure Python. It maps colour + appellation/domaine
-  to an ageing profile (offsets in years after the vintage) taken from a
-  lookup table, so the dates are instant, reproducible and never absurd.
-  Asking a 3B model to do the table lookup + arithmetic produced garbage
-  dates, and the ~1400-token prompt it needed took ~140 s to evaluate cold
-  on the NAS CPU.
-* ``enrich_wine_stream()`` asks the local Ollama model only for the French
-  tasting note and the food pairings (short prompt, JSON-schema constrained
-  output), one analysis at a time behind a process-wide semaphore and with a
-  server-side deadline. The years saved in the DB always come from
-  ``compute_window()``, never from the LLM.
+* ``standard`` / ``pro`` / ``extra`` — one call to 1min.ai
+  (``app/services/onemin.py``; models ONEMIN_MODEL_STANDARD / _PRO / _EXTRA,
+  default sonar / sonar-pro / gpt-5.5). The answer is a JSON object
+  (summary, apogee/keeping years, pairings, confidence). Its years are kept
+  when they are coherent (vintage ≤ min ≤ max ≤ keep, keep − vintage ≤ 60),
+  otherwise the ``compute_window()`` estimate is used. A failed call saves
+  nothing.
+* ``local`` (discouraged, needs the opt-in Ollama container) — the
+  historical path: the local Ollama model only writes the note and the
+  pairings (short prompt, JSON-schema constrained output, server-side
+  deadline); the years always come from ``compute_window()``. If
+  ``OLLAMA_BASE_URL`` is empty, it raises EnrichmentDisabled (HTTP 503 /
+  stream error code "disabled").
 
-If ``OLLAMA_BASE_URL`` is empty, the endpoints raise EnrichmentDisabled
-(HTTP 503 / stream error code "disabled").
+``compute_window()`` is pure Python. It maps colour + appellation/domaine
+to an ageing profile (offsets in years after the vintage) taken from a
+lookup table, so the estimate is instant, reproducible and never absurd. It
+is streamed to the phone at once and is the fallback when the LLM's years
+are unusable.
 
-Env vars: OLLAMA_BASE_URL, OLLAMA_MODEL, LLM_KEEP_ALIVE (default "30m"),
-LLM_DEADLINE_S (default 170), LLM_NUM_THREAD (optional int).
+Each provider has its own concurrency gate (Ollama: one analysis at a time,
+1min.ai: two), with ``queued`` / ``ping`` events while waiting.
+
+Env vars: ONEMIN_* (see onemin.py); for the local tier OLLAMA_BASE_URL,
+OLLAMA_MODEL, LLM_KEEP_ALIVE (default "30m"), LLM_DEADLINE_S (default 170),
+LLM_NUM_THREAD (optional int).
 """
 from __future__ import annotations
 
@@ -31,6 +40,7 @@ import time
 import unicodedata
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from typing import Awaitable, Callable
 
 import httpx
 
@@ -40,6 +50,29 @@ log = logging.getLogger("homestock.wine_enrichment")
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
+
+# Analysis tiers, chosen by the user for each analysis (?tier=...).
+# standard / pro / extra go to 1min.ai (model per tier, see onemin.py);
+# local is the historical Ollama pipeline (opt-in container, discouraged).
+TIER_STANDARD, TIER_PRO, TIER_EXTRA, TIER_LOCAL = "standard", "pro", "extra", "local"
+ONEMIN_TIERS = (TIER_STANDARD, TIER_PRO, TIER_EXTRA)
+TIERS = (*ONEMIN_TIERS, TIER_LOCAL)
+DEFAULT_TIER = TIER_STANDARD
+TIER_NAMES = {TIER_STANDARD: "Standard", TIER_PRO: "Pro", TIER_EXTRA: "Extra",
+              TIER_LOCAL: "Local"}
+LOCAL_TIER_LABEL = "Local · gratuit (déconseillé)"
+LOCAL_TIER_NOTE = ("Lent et peu fiable sur le NAS ; nécessite le conteneur Ollama "
+                   "(docker compose --profile local-llm up -d).")
+
+
+def normalize_tier(raw: str | None) -> str:
+    """The tier named by ``raw`` (None/blank → DEFAULT_TIER).
+    Raises ValueError for an unknown tier."""
+    tier = (raw or "").strip().lower() or DEFAULT_TIER
+    if tier not in TIERS:
+        raise ValueError(tier)
+    return tier
+
 
 DEFAULT_BASE_URL = "http://homestock-ollama:11434"
 DEFAULT_MODEL = "llama3.2:3b"
@@ -159,6 +192,38 @@ def prewarm_payload() -> dict:
     and system prompt as a real analysis, so the model and the prompt prefix
     are already loaded when the first user asks)."""
     return _chat_payload("Vin : Bourgogne 2020\nType : Rouge", stream=False, prewarm=True)
+
+
+# The Ollama container is optional (compose profile "local-llm"): probe it
+# quickly and remember the answer for a minute (GET /vins/enrich/info is
+# called each time a wine fiche opens).
+OLLAMA_PROBE_TIMEOUT_S = 1.5
+OLLAMA_PROBE_TTL_S = 60.0
+_ollama_probe: tuple[float, bool] | None = None
+
+
+async def ollama_available(*, use_cache: bool = True) -> bool:
+    """True when OLLAMA_BASE_URL is set and GET {base}/api/tags answers 200
+    within ~1.5 s. Never raises."""
+    global _ollama_probe
+    base = ollama_base_url()
+    if not base:
+        return False
+    now = time.monotonic()
+    if use_cache and _ollama_probe is not None and now - _ollama_probe[0] < OLLAMA_PROBE_TTL_S:
+        return _ollama_probe[1]
+    try:
+        timeout = httpx.Timeout(OLLAMA_PROBE_TIMEOUT_S)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await asyncio.wait_for(client.get(f"{base}/api/tags"),
+                                          OLLAMA_PROBE_TIMEOUT_S + 0.5)
+        ok = resp.status_code == 200
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 — unreachable, DNS failure, timeout…
+        ok = False
+    _ollama_probe = (time.monotonic(), ok)
+    return ok
 
 
 # ---------------------------------------------------------------------------
@@ -698,6 +763,10 @@ class WineEnrichment:
     # sentence · "partial" interrupted (deadline / error) · "failed" no text.
     llm_status: str = "ok"
     llm_error: str | None = None
+    # Saved in vins.enrichment_source ("1min.ai/sonar", "llama3.2:3b"…) and
+    # vins.enrichment_credits (1min.ai credits spent, None for local).
+    source: str | None = None
+    credits: int | None = None
 
 
 class EnrichmentError(Exception):
@@ -705,20 +774,28 @@ class EnrichmentError(Exception):
 
 
 class EnrichmentDisabled(EnrichmentError):
-    """Raised when no LLM is configured — endpoint maps this to 503."""
+    """Raised when the chosen tier is not configured — endpoint maps this to 503."""
 
 
-# One analysis at a time: two phones asking together would otherwise make
-# Ollama split a weak CPU in two (or reload the model) and both time out.
-_LLM_SEMAPHORE = asyncio.Semaphore(1)
-_waiters: list[object] = []
+class _Gate:
+    """Concurrency limit + FIFO of waiting tickets (for "queued" positions)."""
+
+    def __init__(self, permits: int) -> None:
+        self.semaphore = asyncio.Semaphore(permits)
+        self.waiters: list[object] = []
+
+    def position(self, ticket: object) -> int:
+        try:
+            return self.waiters.index(ticket) + 1
+        except ValueError:
+            return 1
 
 
-def _queue_position(ticket: object) -> int:
-    try:
-        return _waiters.index(ticket) + 1
-    except ValueError:
-        return 1
+# Ollama: one analysis at a time — two phones asking together would
+# otherwise make it split a weak CPU in two (or reload the model) and both
+# time out. 1min.ai: remote, a couple in parallel is fine.
+_OLLAMA_GATE = _Gate(1)
+_ONEMIN_GATE = _Gate(2)
 
 
 def _build_user_prompt(*, appellation, domaine, vintage, type_, window, family) -> str:
@@ -745,11 +822,14 @@ async def enrich_wine(
     domaine: str | None,
     millesime: int | None,
     type_: str | None,
+    nom: str | None = None,
+    tier: str = DEFAULT_TIER,
 ) -> WineEnrichment:
     """Non-streaming variant: same pipeline, returns only the final result."""
     final: WineEnrichment | None = None
     async with aclosing(enrich_wine_stream(
         appellation=appellation, domaine=domaine, millesime=millesime, type_=type_,
+        nom=nom, tier=tier,
     )) as events:
         async for event in events:
             if event.get("type") == "done":
@@ -765,6 +845,18 @@ class _LLMRun:
     done_reason: str | None = None
     error: str | None = None
     timed_out: bool = False
+    # 1min.ai only: credits spent and the model's display name.
+    credits: int | None = None
+    model_label: str | None = None
+
+
+def _window_event(window: tuple) -> dict:
+    return {
+        "type": "window",
+        "apogee_year_min": window[0],
+        "apogee_year_max": window[1],
+        "keeping_year_max": window[2],
+    }
 
 
 async def enrich_wine_stream(
@@ -773,35 +865,101 @@ async def enrich_wine_stream(
     domaine: str | None,
     millesime: int | None,
     type_: str | None,
+    nom: str | None = None,
+    tier: str = DEFAULT_TIER,
 ):
-    """Run one analysis, yielding progress events.
+    """Run one analysis with the given tier, yielding progress events.
 
     Wire-ready events (forwarded as-is by the router):
       {"type": "started"}
       {"type": "window", "apogee_year_min", "apogee_year_max", "keeping_year_max"}
-      {"type": "queued", "position": n}      while another analysis runs
+                                              compute_window() estimate at once;
+                                              re-sent (1min.ai) if the final
+                                              years differ
+      {"type": "queued", "position": n}      while other analyses run
       {"type": "ping"}                        after ~15 s without any event
-      {"type": "summary", "text": "..."}      cumulative summary so far
+      {"type": "summary", "text": "..."}      summary (cumulative for local,
+                                              once and complete for 1min.ai)
     Terminal event (the router persists it, then sends the DTO):
-      {"type": "done", "enrichment": WineEnrichment}
-    Raises EnrichmentDisabled before anything when no LLM is configured, and
-    EnrichmentError only when there is nothing at all to save.
+      {"type": "done", "enrichment": WineEnrichment, "credits": int | None,
+       "model": str, "model_label": str, "tier": str, ...}
+    Raises EnrichmentDisabled before anything when the tier is not
+    configured, ValueError for an unknown tier, and EnrichmentError when
+    there is nothing to save (any 1min.ai failure: nothing is saved then).
     """
+    tier = normalize_tier(tier)
+    if tier == TIER_LOCAL:
+        stream = _enrich_ollama_stream(
+            appellation=appellation, domaine=domaine, millesime=millesime, type_=type_)
+    else:
+        stream = _enrich_onemin_stream(
+            appellation=appellation, domaine=domaine, millesime=millesime, type_=type_,
+            nom=nom, tier=tier)
+    async with aclosing(stream) as events:
+        async for event in events:
+            yield event
+
+
+async def _enrich_onemin_stream(*, appellation, domaine, millesime, type_, nom, tier):
+    from . import onemin  # lazy: onemin imports this module
+
+    onemin.check_configured()
+    model = onemin.tier_model(tier)
+    web = onemin.web_search_enabled(model)
+    vintage = _valid_vintage(millesime)
+    window = compute_window(appellation, domaine, millesime, type_)
+    yield {"type": "started"}
+    yield _window_event(window)
+
+    prompt = build_onemin_prompt(appellation=appellation, domaine=domaine,
+                                 vintage=vintage, type_=type_, nom=nom)
+    log.info("1min.ai %s tier=%s web=%s: prompt %d chars", model, tier, web, len(prompt))
+    run = _LLMRun()
+
+    async def pump(queue: asyncio.Queue) -> None:
+        await _pump_onemin(prompt, model, web, queue)
+
+    async with aclosing(_run_llm(pump, run, gate=_ONEMIN_GATE,
+                                 deadline_s=onemin.timeout_s() + 15.0)) as events:
+        async for event in events:
+            yield event
+
+    if run.error or not run.text.strip():
+        # Nothing is saved: the user sees the failure and can retry.
+        raise EnrichmentError(run.error or "1min.ai n'a rien répondu. Réessaie.")
+    enrichment, confidence = finalize_onemin(run.text, vintage=vintage, window=window)
+    enrichment.source = f"1min.ai/{model}"
+    enrichment.credits = run.credits
+    years = (enrichment.apogee_year_min, enrichment.apogee_year_max,
+             enrichment.keeping_year_max)
+    if years != tuple(window):
+        yield _window_event(years)
+    if enrichment.summary:
+        yield {"type": "summary", "text": enrichment.summary}
+    label = onemin.model_label(model, fallback=run.model_label)
+    yield {
+        "type": "done",
+        "enrichment": enrichment,
+        "credits": run.credits,
+        "model": model,
+        "model_label": label,
+        "tier": tier,
+        "tier_label": onemin.tier_label(tier, model, web),
+        "confidence": confidence,
+    }
+
+
+async def _enrich_ollama_stream(*, appellation, domaine, millesime, type_):
     base_url = ollama_base_url()
     if not base_url:
         raise EnrichmentDisabled(
-            "Analyse désactivée : OLLAMA_BASE_URL n'est pas configuré sur le serveur."
+            "Analyse locale désactivée : OLLAMA_BASE_URL n'est pas configuré sur le serveur."
         )
 
     window = compute_window(appellation, domaine, millesime, type_)
     family = window_family(appellation, domaine, type_)
     yield {"type": "started"}
-    yield {
-        "type": "window",
-        "apogee_year_min": window[0],
-        "apogee_year_max": window[1],
-        "keeping_year_max": window[2],
-    }
+    yield _window_event(window)
 
     user_prompt = _build_user_prompt(
         appellation=appellation, domaine=domaine,
@@ -810,22 +968,42 @@ async def enrich_wine_stream(
     )
     payload = _chat_payload(user_prompt, stream=True)
     run = _LLMRun()
-    async with aclosing(_run_llm(base_url, payload, run)) as events:
+    log.info("Ollama %s: prompt ~%d chars, deadline %.0fs",
+             MODEL, len(SYSTEM_PROMPT) + len(user_prompt), LLM_DEADLINE_S)
+
+    async def pump(queue: asyncio.Queue) -> None:
+        await _pump_ollama(base_url, payload, queue)
+
+    async with aclosing(_run_llm(pump, run, gate=_OLLAMA_GATE,
+                                 deadline_s=LLM_DEADLINE_S)) as events:
         async for event in events:
             yield event
 
     enrichment = _finalize(window, run)
+    enrichment.source = MODEL
     if enrichment.llm_status == "failed" and window[0] is None:
         # Nothing to save at all: surface the actionable reason.
-        raise EnrichmentError(run.error or "Le modèle n'a rien répondu. Réessaie.")
+        raise EnrichmentError(run.error or "Le modèle local n'a rien répondu. Réessaie.")
     if enrichment.llm_status != "ok":
         log.warning("Enrichment ended with status %s: %s",
                     enrichment.llm_status, run.error or run.done_reason)
-    yield {"type": "done", "enrichment": enrichment}
+    yield {
+        "type": "done",
+        "enrichment": enrichment,
+        "credits": None,
+        "model": MODEL,
+        "model_label": f"IA locale ({MODEL})",
+        "tier": TIER_LOCAL,
+        "tier_label": LOCAL_TIER_LABEL,
+    }
 
 
-async def _run_llm(base_url: str, payload: dict, run: _LLMRun):
-    """Wait for the LLM slot, then stream the Ollama answer into ``run``.
+async def _run_llm(pump: Callable[[asyncio.Queue], Awaitable[None]], run: _LLMRun,
+                   *, gate: _Gate, deadline_s: float):
+    """Wait for a slot of ``gate``, then run ``pump`` (a background task
+    feeding ``("token", str)`` … ``("end", reason)``, or ``("result",
+    (text, credits, label))``, or ``("error", message)`` into a queue) and
+    record its outcome into ``run``.
 
     Yields queued / ping / summary events. Never raises for LLM failures:
     they are recorded in ``run.error`` / ``run.timed_out``.
@@ -835,18 +1013,18 @@ async def _run_llm(base_url: str, payload: dict, run: _LLMRun):
     acquired = False
     last_sent = time.monotonic()
     try:
-        if _LLM_SEMAPHORE.locked() or _waiters:
-            _waiters.append(ticket)
-            position = _queue_position(ticket)
+        if gate.semaphore.locked() or gate.waiters:
+            gate.waiters.append(ticket)
+            position = gate.position(ticket)
             yield {"type": "queued", "position": position}
             last_sent = time.monotonic()
-            acquire = asyncio.ensure_future(_LLM_SEMAPHORE.acquire())
+            acquire = asyncio.ensure_future(gate.semaphore.acquire())
             while True:
                 since = time.monotonic() - last_sent
                 await asyncio.wait({acquire}, timeout=max(0.05, min(2.0, PING_INTERVAL_S - since)))
                 if acquire.done():
                     break
-                new_position = _queue_position(ticket)
+                new_position = gate.position(ticket)
                 if new_position != position:
                     position = new_position
                     yield {"type": "queued", "position": position}
@@ -856,18 +1034,15 @@ async def _run_llm(base_url: str, payload: dict, run: _LLMRun):
                     last_sent = time.monotonic()
             acquire.result()
             acquired = True
-            _waiters.remove(ticket)
+            gate.waiters.remove(ticket)
         else:
-            await _LLM_SEMAPHORE.acquire()
+            await gate.semaphore.acquire()
             acquired = True
 
         t_start = time.monotonic()
-        deadline = t_start + LLM_DEADLINE_S
-        log.info("Ollama %s: prompt ~%d chars, deadline %.0fs",
-                 MODEL, len(SYSTEM_PROMPT) + len(payload["messages"][1]["content"]),
-                 LLM_DEADLINE_S)
+        deadline = t_start + deadline_s
         queue: asyncio.Queue = asyncio.Queue()
-        pump = asyncio.create_task(_pump_ollama(base_url, payload, queue))
+        task = asyncio.create_task(pump(queue))
         getter: asyncio.Future | None = None
         last_summary: str | None = None
         try:
@@ -875,7 +1050,7 @@ async def _run_llm(base_url: str, payload: dict, run: _LLMRun):
                 now = time.monotonic()
                 if now >= deadline:
                     run.timed_out = True
-                    run.error = (f"Le modèle n'a pas fini en {int(LLM_DEADLINE_S)} s "
+                    run.error = (f"L'analyse n'a pas abouti en {int(deadline_s)} s "
                                  "(serveur trop chargé). Réessaie plus tard.")
                     break
                 if getter is None:
@@ -903,8 +1078,13 @@ async def _run_llm(base_url: str, payload: dict, run: _LLMRun):
                             last_sent = time.monotonic()
                 elif kind == "end":
                     run.done_reason = value
-                    log.info("Ollama finished in %.1fs (done_reason=%s)",
+                    log.info("LLM finished in %.1fs (done_reason=%s)",
                              time.monotonic() - t_start, value)
+                    break
+                elif kind == "result":
+                    run.text, run.credits, run.model_label = value
+                    run.done_reason = "stop"
+                    log.info("LLM answered in %.1fs", time.monotonic() - t_start)
                     break
                 else:
                     run.error = value
@@ -912,17 +1092,35 @@ async def _run_llm(base_url: str, payload: dict, run: _LLMRun):
         finally:
             if getter is not None:
                 getter.cancel()
-            pump.cancel()
+            task.cancel()
     finally:
-        if ticket in _waiters:
-            _waiters.remove(ticket)
+        if ticket in gate.waiters:
+            gate.waiters.remove(ticket)
         if acquired:
-            _LLM_SEMAPHORE.release()
+            gate.semaphore.release()
         elif acquire is not None:
             if acquire.done() and not acquire.cancelled() and acquire.exception() is None:
-                _LLM_SEMAPHORE.release()  # granted just as we were cancelled
+                gate.semaphore.release()  # granted just as we were cancelled
             else:
                 acquire.cancel()
+
+
+async def _pump_onemin(prompt: str, model: str, web_search: bool,
+                       queue: asyncio.Queue) -> None:
+    """Background task: push ("result", (text, credits, label)) or
+    ("error", message) into ``queue``."""
+    from . import onemin
+
+    try:
+        result = await onemin.onemin_chat(prompt, model, web_search)
+        queue.put_nowait(("result", result))
+    except asyncio.CancelledError:
+        raise
+    except EnrichmentError as exc:
+        queue.put_nowait(("error", str(exc)))
+    except Exception as exc:  # noqa: BLE001 — must always unblock the reader
+        log.exception("Unexpected error while calling 1min.ai")
+        queue.put_nowait(("error", f"Erreur pendant l'analyse : {type(exc).__name__}."))
 
 
 async def _pump_ollama(base_url: str, payload: dict, queue: asyncio.Queue) -> None:
@@ -936,13 +1134,13 @@ async def _pump_ollama(base_url: str, payload: dict, queue: asyncio.Queue) -> No
     except EnrichmentError as exc:
         queue.put_nowait(("error", str(exc)))
     except httpx.ConnectError:
-        queue.put_nowait(("error", "Ollama injoignable : vérifie que le conteneur "
-                                   "homestock-ollama tourne (docker ps)."))
+        queue.put_nowait(("error", "IA locale injoignable : le conteneur homestock-ollama "
+                                   "ne tourne pas (docker compose --profile local-llm up -d)."))
     except httpx.TimeoutException:
-        queue.put_nowait(("error", "Ollama ne répond pas (délai dépassé). Réessaie."))
+        queue.put_nowait(("error", "L'IA locale ne répond pas (délai dépassé). Réessaie."))
     except httpx.HTTPError as exc:
         log.warning("Ollama call failed: %r", exc)
-        queue.put_nowait(("error", f"Appel au modèle échoué : {type(exc).__name__}."))
+        queue.put_nowait(("error", f"Appel à l'IA locale échoué : {type(exc).__name__}."))
     except Exception as exc:  # noqa: BLE001 — must always unblock the reader
         log.exception("Unexpected error while streaming from Ollama")
         queue.put_nowait(("error", f"Erreur pendant l'analyse : {type(exc).__name__}."))
@@ -1161,3 +1359,170 @@ def _finalize(window: tuple, run: _LLMRun) -> WineEnrichment:
         llm_status=status,
         llm_error=run.error,
     )
+
+
+# ---------------------------------------------------------------------------
+# 1min.ai prompt and answer parsing
+# ---------------------------------------------------------------------------
+
+# Benchmarked on sonar / sonar-pro / gemini / mistral / gpt (December 2026).
+ONEMIN_PROMPT = """Tu es sommelier. Analyse ce vin de ma cave et réponds UNIQUEMENT avec un objet JSON valide, sans texte autour ni balises Markdown.
+Vin : {wine}.
+{extra}Schéma :
+{{"summary": "2 à 4 phrases en français : style du domaine et de la cuvée, cépages, profil du millésime, conseil de service (température, carafe)",
+ "apogee_year_min": année à partir de laquelle il est à son apogée (entier),
+ "apogee_year_max": dernière année de l'apogée (entier),
+ "keeping_year_max": année limite de garde raisonnable (entier),
+ "pairings_ideal": ["3 accords idéaux précis"],
+ "pairings_possible": ["3 accords possibles"],
+ "confidence": "haute|moyenne|faible (connais-tu vraiment cette cuvée ?)"}}
+Les années sont absolues (ex. 2027), cohérentes : millésime ≤ apogee_year_min ≤ apogee_year_max ≤ keeping_year_max."""
+
+# Perplexity answers carry citation markers: "…minérale[1][2]." / "[1, 3]".
+_CITATION = re.compile(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]")
+# Years further than this after the vintage are rejected as absurd.
+MAX_KEEP_YEARS = 60
+_GENERIC_NAMES = {"bouteille", "vin", "vin rouge", "vin blanc", "vin rose"}
+
+
+def _informative_name(nom: str | None, appellation: str | None,
+                      domaine: str | None) -> str | None:
+    """The fiche name when it tells more than appellation + domaine (often
+    the cuvée), else None."""
+    if not nom or not nom.strip():
+        return None
+    n = re.sub(r"\b(?:1[89]|20)\d\d\b", " ", _norm(nom))
+    n = " ".join(n.split())
+    if not n or n in _GENERIC_NAMES:
+        return None
+    if n in _norm(appellation, domaine):
+        return None
+    return " ".join(nom.split())
+
+
+def build_onemin_prompt(*, appellation: str | None, domaine: str | None,
+                        vintage: int | None, type_: str | None,
+                        nom: str | None = None) -> str:
+    parts = [" ".join((appellation or "").split()) or "appellation inconnue"]
+    if domaine and domaine.strip():
+        parts.append(" ".join(domaine.split()))
+    parts.append(f"millésime {vintage}" if vintage else "sans millésime")
+    colour = " ".join((type_ or "").split())
+    if colour and _norm(colour) not in ("autre", "other", "inconnu"):
+        parts.append(colour.lower())
+    extra: list[str] = []
+    label = _informative_name(nom, appellation, domaine)
+    if label:
+        extra.append(f"Nom sur ma fiche : « {label} » (souvent la cuvée).")
+    if not vintage:
+        extra.append("Millésime inconnu : mets null pour les trois années.")
+    return ONEMIN_PROMPT.format(wine=" — ".join(parts),
+                                extra="".join(line + "\n" for line in extra))
+
+
+def strip_citations(value) -> str | None:
+    """Text without citation markers ([1], [2][3]), Markdown bold or extra
+    whitespace; None when empty."""
+    if value is None:
+        return None
+    text = _CITATION.sub("", str(value)).replace("**", "")
+    return _clean_text(text)
+
+
+def _as_year(value) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and re.fullmatch(r"\s*\d{4}\s*", value):
+        return int(value)
+    return None
+
+
+def validate_llm_years(vintage: int | None, apogee_min, apogee_max,
+                       keep) -> tuple[int, int, int] | None:
+    """The LLM's (min, max, keep) when usable: integer years with
+    vintage ≤ min ≤ max ≤ keep and keep − vintage ≤ MAX_KEEP_YEARS.
+    None otherwise, and always None without a vintage."""
+    if vintage is None:
+        return None
+    lo, hi, kp = (_as_year(v) for v in (apogee_min, apogee_max, keep))
+    if lo is None or hi is None or kp is None:
+        return None
+    if not vintage <= lo <= hi <= kp:
+        return None
+    if kp - vintage > MAX_KEEP_YEARS:
+        return None
+    return (lo, hi, kp)
+
+
+def _clean_pairings(value, limit: int = 5) -> list[str]:
+    """Dishes without citations; commas inside a dish become " – " because
+    the list is stored comma-joined and the phone splits it on ","."""
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list):
+        return []
+    items: list[str] = []
+    for x in value:
+        if not isinstance(x, (str, int, float)) or isinstance(x, bool):
+            continue
+        s = strip_citations(x)
+        if not s:
+            continue
+        s = re.sub(r"\s*[,;]\s*", " – ", s).strip(" –-.")
+        if s:
+            items.append(s)
+    return _safe_str_list(items, limit)
+
+
+def finalize_onemin(text: str, *, vintage: int | None,
+                    window: tuple) -> tuple[WineEnrichment, str | None]:
+    """Turn a 1min.ai answer into a WineEnrichment (+ the "confidence" it
+    reported). Years: the LLM's when valid, else ``window`` (the
+    compute_window() estimate); never any without a vintage. Raises
+    EnrichmentError when nothing usable can be read."""
+    parsed = _parse_json_object(text)
+    if parsed is None:
+        parsed = _parse_json_object(_CITATION.sub("", text))
+    llm_years = None
+    confidence = None
+    if parsed is not None:
+        raw_summary = parsed.get("summary")
+        summary = strip_citations(raw_summary) if isinstance(raw_summary, str) else None
+        ideal = _clean_pairings(parsed.get("pairings_ideal"))
+        possible = _clean_pairings(parsed.get("pairings_possible"))
+        llm_years = validate_llm_years(vintage, parsed.get("apogee_year_min"),
+                                       parsed.get("apogee_year_max"),
+                                       parsed.get("keeping_year_max"))
+        conf = parsed.get("confidence")
+        confidence = _clean_text(conf).lower() if isinstance(conf, str) and conf.strip() else None
+        status = "ok" if summary else "partial"
+    else:
+        # Truncated JSON or plain prose: keep what can be read.
+        raw, closed = _extract_json_string(text, "summary")
+        summary = strip_citations(raw if closed else _trim_to_sentence(raw)) if raw else None
+        ideal = _clean_pairings(_extract_partial_list(text, "pairings_ideal"))
+        possible = _clean_pairings(_extract_partial_list(text, "pairings_possible"))
+        if summary is None and "{" not in text:
+            summary = strip_citations(_trim_to_sentence(text[:1500]) or text[:1500])
+        status = "partial"
+    if not summary and not ideal and not possible:
+        raise EnrichmentError("Réponse de 1min.ai illisible. Réessaie.")
+    if llm_years is None:
+        log.info("1min.ai years unusable (%s), compute_window() estimate kept",
+                 None if parsed is None else (parsed.get("apogee_year_min"),
+                                              parsed.get("apogee_year_max"),
+                                              parsed.get("keeping_year_max")))
+    start, end, keep = llm_years or (window if vintage is not None else (None, None, None))
+    return WineEnrichment(
+        summary=summary,
+        apogee_year_min=start,
+        apogee_year_max=end,
+        keeping_year_max=keep,
+        pairings_ideal=ideal,
+        pairings_possible=possible,
+        llm_status=status,
+    ), confidence

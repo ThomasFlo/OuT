@@ -74,6 +74,29 @@ data class VinDto(
     @SerializedName("enriched_at") val enrichedAt: String? = null,
 )
 
+/**
+ * GET /vins/enrich/info: the analysis tiers offered on the wine fiche
+ * (standard / pro / extra via 1min.ai, then local). Every field is nullable
+ * so an older or partial answer never breaks parsing.
+ */
+data class WineEnrichInfoDto(
+    val provider: String? = null,
+    @SerializedName("default_tier") val defaultTier: String? = null,
+    val tiers: List<WineEnrichTierDto>? = null,
+)
+
+/** One analysis tier, e.g. standard → "Standard · Perplexity Sonar", ≈ 1 800 crédits. */
+data class WineEnrichTierDto(
+    val tier: String? = null,
+    val model: String? = null,
+    val label: String? = null,
+    @SerializedName("estimated_credits") val estimatedCredits: Int? = null,
+    @SerializedName("web_search") val webSearch: Boolean? = null,
+    /** False when the tier cannot run now (missing key, Ollama stopped…): see [note]. */
+    val available: Boolean? = null,
+    val note: String? = null,
+)
+
 /** Server-side priority entry: a wine we should drink soon. */
 data class WinePriorityDto(
     @SerializedName("objet_id") val objetId: Long,

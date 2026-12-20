@@ -4,11 +4,14 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.homestock.data.local.ObjetEntity
+import com.homestock.data.remote.WINE_TIER_STANDARD
 import com.homestock.data.remote.WineEnrichEvent
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.VinDto
+import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.domain.model.Categories
+import com.homestock.util.formatThousands
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -41,13 +44,20 @@ data class ObjetDetailState(
     // in Room) so the rest of the app stays unaware of it.
     val vinEnrichment: VinDto? = null,
     val enriching: Boolean = false,
-    /** Partial sommelier text growing as Llama generates — null while idle. */
+    /** Sommelier text received during the analysis — null while idle. */
     val streamingSummary: String? = null,
     /** Years received before the text is finished, shown right away. */
     val streamingWindow: StreamedWindow? = null,
-    /** Short progress line while analysing ("En attente…", "Le modèle réfléchit…"). */
+    /** Short progress line while analysing ("En attente…", "Recherche d'informations…"). */
     val enrichStatus: String? = null,
     val enrichmentError: String? = null,
+    /**
+     * Analysis tiers offered by the NAS (standard, pro, extra, local) with
+     * their estimated credits; empty until loaded or with an older NAS.
+     */
+    val enrichTiers: List<WineEnrichTierDto> = emptyList(),
+    /** "Analyse terminée · Perplexity Sonar · 1 728 crédits" after a run. */
+    val enrichResult: String? = null,
     /** True while a "Déboucher" request is in flight (button disabled). */
     val openingBottle: Boolean = false,
     /** The object no longer exists locally (deleted here, in the editor or on another phone). */
@@ -117,19 +127,35 @@ class ObjetDetailViewModel @Inject constructor(
                         val vin = repository.fetchVinDto(serverId)
                         if (vin != null) _state.update { it.copy(vinEnrichment = vin) }
                     }
+                    loadEnrichTiers()
                 }
             }
         }
     }
 
     /**
-     * Streams the sommelier response from the server. The dialog state
-     * carries [ObjetDetailState.streamingSummary] which grows as Llama emits
-     * each token; the drinking window arrives earlier as its own event and is
-     * shown immediately. The terminal Done event swaps to the final
-     * [ObjetDetailState.vinEnrichment]; Failed surfaces the message.
+     * Loads the analysis tiers and their estimated credits (silent on
+     * failure: the fiche then shows the plain "Analyser" button). Called
+     * once per fiche and again after each analysis, as the estimates follow
+     * the real runs.
      */
-    fun enrichWine() {
+    private fun loadEnrichTiers() {
+        viewModelScope.launch {
+            val info = repository.wineEnrichInfo() ?: return@launch
+            val tiers = info.tiers.orEmpty().filterNotNull().filter { !it.tier.isNullOrBlank() }
+            _state.update { it.copy(enrichTiers = tiers) }
+        }
+    }
+
+    /**
+     * Streams the analysis of [tier] ("standard", "pro", "extra" or "local")
+     * from the server. The drinking window arrives first as its own event
+     * and is shown immediately, then [ObjetDetailState.streamingSummary].
+     * The terminal Done event swaps to the final
+     * [ObjetDetailState.vinEnrichment] and fills
+     * [ObjetDetailState.enrichResult]; Failed surfaces the message.
+     */
+    fun enrichWine(tier: String = WINE_TIER_STANDARD) {
         val obj = _state.value.objet ?: return
         val serverId = obj.serverId ?: return
         if (_state.value.enriching) return
@@ -141,19 +167,23 @@ class ObjetDetailViewModel @Inject constructor(
                     streamingWindow = null,
                     enrichStatus = "Connexion au serveur…",
                     enrichmentError = null,
+                    enrichResult = null,
                 )
             }
             try {
-                repository.enrichWineStream(serverId).collect { event ->
+                repository.enrichWineStream(serverId, tier).collect { event ->
                     when (event) {
                         is WineEnrichEvent.Queued ->
-                            // The NAS runs one analysis at a time.
+                            // The NAS limits how many analyses run at once.
                             _state.update {
                                 it.copy(enrichStatus = "En attente : une autre analyse est en cours…")
                             }
                         WineEnrichEvent.Started ->
                             _state.update {
-                                it.copy(streamingSummary = "", enrichStatus = "Le modèle réfléchit…")
+                                it.copy(
+                                    streamingSummary = "",
+                                    enrichStatus = "Recherche d'informations sur ce vin…",
+                                )
                             }
                         is WineEnrichEvent.Window ->
                             _state.update {
@@ -169,7 +199,7 @@ class ObjetDetailViewModel @Inject constructor(
                             _state.update {
                                 it.copy(streamingSummary = event.text, enrichStatus = null)
                             }
-                        is WineEnrichEvent.Done ->
+                        is WineEnrichEvent.Done -> {
                             _state.update {
                                 it.copy(
                                     enriching = false,
@@ -177,8 +207,12 @@ class ObjetDetailViewModel @Inject constructor(
                                     streamingWindow = null,
                                     enrichStatus = null,
                                     vinEnrichment = event.objet.vin ?: it.vinEnrichment,
+                                    enrichResult = doneLine(event),
                                 )
                             }
+                            // The estimates follow the real runs: refresh them.
+                            loadEnrichTiers()
+                        }
                         is WineEnrichEvent.Failed ->
                             _state.update {
                                 it.copy(
@@ -219,6 +253,13 @@ class ObjetDetailViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** "Analyse terminée · Perplexity Sonar · 1 728 crédits". */
+    private fun doneLine(event: WineEnrichEvent.Done): String = buildString {
+        append("Analyse terminée")
+        event.modelLabel?.let { append(" · ").append(it) }
+        event.credits?.let { append(" · ").append(formatThousands(it)).append(" crédits") }
     }
 
     fun clearEnrichmentError() {

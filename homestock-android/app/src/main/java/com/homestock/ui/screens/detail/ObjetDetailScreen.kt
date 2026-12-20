@@ -27,6 +27,8 @@ import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +59,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.homestock.ui.components.EnlargeableImage
+import com.homestock.data.remote.WINE_TIER_LOCAL
+import com.homestock.data.remote.WINE_TIER_STANDARD
+import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.domain.model.Categories
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.StaticChip
@@ -63,6 +69,7 @@ import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneIcons
 import com.homestock.ui.components.parseColor
 import com.homestock.ui.components.rememberConfirmHaptic
+import com.homestock.util.formatThousands
 
 /**
  * Object detail screen, redesigned as a card-based fiche.
@@ -193,9 +200,11 @@ fun ObjetDetailScreen(
                     streamingSummary = state.streamingSummary,
                     streamingWindow = state.streamingWindow,
                     enrichStatus = state.enrichStatus,
+                    enrichTiers = state.enrichTiers,
+                    enrichResult = state.enrichResult,
                     openingBottle = state.openingBottle,
                     onOpenBottle = { showOpenBottleConfirm = true },
-                    onEnrich = { viewModel.enrichWine() },
+                    onEnrich = { tier -> viewModel.enrichWine(tier) },
                 )
             }
         }
@@ -433,10 +442,19 @@ private fun WineCard(
     streamingSummary: String?,
     streamingWindow: StreamedWindow?,
     enrichStatus: String?,
+    enrichTiers: List<WineEnrichTierDto>,
+    enrichResult: String?,
     openingBottle: Boolean,
     onOpenBottle: () -> Unit,
-    onEnrich: () -> Unit,
+    onEnrich: (tier: String) -> Unit,
 ) {
+    // "Analyser" runs the standard tier; the other tiers (pro, extra, then
+    // the discouraged local one) live in the "Plus précis…" menu.
+    val standardTier = enrichTiers.firstOrNull { it.tier == WINE_TIER_STANDARD }
+    val otherTiers = enrichTiers
+        .filter { it.tier != WINE_TIER_STANDARD }
+        .sortedBy { if (it.tier == WINE_TIER_LOCAL) 1 else 0 }
+    var tierMenuOpen by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -454,7 +472,7 @@ private fun WineCard(
             type?.takeIf { it.isNotBlank() }?.let { DetailRow("Type", it) }
             bouteilles?.let { DetailRow("Bouteilles restantes", it.toString()) }
 
-            // Progress line (queued / thinking) until the first words arrive.
+            // Progress line (queued / searching) until the text arrives.
             if (enriching && !enrichStatus.isNullOrBlank()) {
                 Spacer(Modifier.size(6.dp))
                 Text(
@@ -473,8 +491,8 @@ private fun WineCard(
                 )
             }
 
-            // While analysing, show the sommelier sentence as Llama types it.
-            // The blinking cursor "▍" gives a visible "currently typing" cue.
+            // While analysing, show the sommelier text as it arrives.
+            // The cursor "▍" gives a visible "still working" cue.
             if (enriching && !streamingSummary.isNullOrBlank()) {
                 Spacer(Modifier.size(6.dp))
                 Text(
@@ -538,9 +556,10 @@ private fun WineCard(
                     enabled = (bouteilles ?: 0) > 0 && !openingBottle,
                 ) { Text(if (openingBottle) "Débouchage…" else "Déboucher") }
                 androidx.compose.material3.OutlinedButton(
-                    onClick = onEnrich,
+                    onClick = { onEnrich(WINE_TIER_STANDARD) },
                     modifier = Modifier.weight(1f),
-                    enabled = !enriching,
+                    // An older NAS sends no tiers: keep the button usable.
+                    enabled = !enriching && standardTier?.available != false,
                 ) {
                     Text(
                         when {
@@ -550,6 +569,112 @@ private fun WineCard(
                         },
                     )
                 }
+            }
+
+            // Cost of the main button + the menu with the other tiers.
+            if (standardTier != null || otherTiers.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        standardTier?.let { tierCaption(it) }.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (otherTiers.isNotEmpty()) {
+                        Box {
+                            TextButton(
+                                onClick = { tierMenuOpen = true },
+                                enabled = !enriching,
+                            ) { Text("Plus précis…") }
+                            DropdownMenu(
+                                expanded = tierMenuOpen,
+                                onDismissRequest = { tierMenuOpen = false },
+                            ) {
+                                otherTiers.forEach { t ->
+                                    val tierId = t.tier.orEmpty()
+                                    DropdownMenuItem(
+                                        text = { TierMenuText(t) },
+                                        onClick = {
+                                            tierMenuOpen = false
+                                            if (tierId.isNotEmpty()) onEnrich(tierId)
+                                        },
+                                        enabled = !enriching && t.available != false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Outcome of the last analysis: model and credits really spent.
+            if (!enriching && !enrichResult.isNullOrBlank()) {
+                Text(
+                    enrichResult,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "Standard · Perplexity Sonar · ≈ 1 800 crédits"; the tier's note instead
+ * when it cannot run (e.g. missing 1min.ai key on the NAS).
+ */
+private fun tierCaption(tier: WineEnrichTierDto): String {
+    if (tier.available == false) {
+        return tier.note?.takeIf { it.isNotBlank() } ?: "${tier.label ?: "Analyse"} : indisponible"
+    }
+    val label = tier.label?.takeIf { it.isNotBlank() } ?: tier.tier.orEmpty()
+    val credits = tier.estimatedCredits
+    return if (credits != null && credits > 0) {
+        "$label · ≈ ${formatThousands(credits)} crédits"
+    } else {
+        label
+    }
+}
+
+/**
+ * One entry of the "Plus précis…" menu: label, then the estimated credits
+ * (or the tier's note). The local tier is greyed and flagged "(déconseillé)".
+ */
+@Composable
+private fun TierMenuText(tier: WineEnrichTierDto) {
+    val discouraged = tier.tier == WINE_TIER_LOCAL
+    val available = tier.available != false
+    val baseLabel = tier.label?.takeIf { it.isNotBlank() } ?: tier.tier.orEmpty()
+    val label = if (discouraged && !baseLabel.contains("déconseillé")) {
+        "$baseLabel (déconseillé)"
+    } else {
+        baseLabel
+    }
+    val credits = tier.estimatedCredits
+    val subtitle = when {
+        !available || discouraged -> tier.note?.takeIf { it.isNotBlank() }
+            ?: if (available) null else "Indisponible pour le moment"
+        credits != null && credits > 0 -> "≈ ${formatThousands(credits)} crédits"
+        else -> null
+    }
+    // Explicit grey only for the discouraged tier: the other entries keep the
+    // menu's own colours (which already dim a disabled entry).
+    val grey = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+    Column(Modifier.padding(vertical = 4.dp)) {
+        if (discouraged) {
+            Text(label, color = grey)
+        } else {
+            Text(label)
+        }
+        subtitle?.let {
+            if (discouraged) {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = grey)
+            } else {
+                Text(it, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
