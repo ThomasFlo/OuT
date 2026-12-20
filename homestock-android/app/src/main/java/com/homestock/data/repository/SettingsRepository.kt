@@ -8,14 +8,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.homestock.data.remote.NasAddress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "homestock_settings")
 
 data class AppSettings(
-    val nasHost: String = "192.168.1.100",
-    val nasPort: Int = 8080,
+    val nasHost: String = NasAddress.DEFAULT_HOST,
+    val nasPort: Int = NasAddress.DEFAULT_PORT,
     val user1: String = "Utilisateur 1",
     val user2: String = "Utilisateur 2",
     val currentUser: String = "Utilisateur 1",
@@ -41,8 +42,8 @@ class SettingsRepository(private val context: Context) {
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
-            nasHost = p[Keys.HOST] ?: "192.168.1.100",
-            nasPort = p[Keys.PORT] ?: 8080,
+            nasHost = p[Keys.HOST] ?: NasAddress.DEFAULT_HOST,
+            nasPort = p[Keys.PORT] ?: NasAddress.DEFAULT_PORT,
             user1 = p[Keys.USER1] ?: "Utilisateur 1",
             user2 = p[Keys.USER2] ?: "Utilisateur 2",
             currentUser = p[Keys.CURRENT] ?: (p[Keys.USER1] ?: "Utilisateur 1"),

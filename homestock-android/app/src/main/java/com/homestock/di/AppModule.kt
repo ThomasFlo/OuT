@@ -8,7 +8,9 @@ import com.homestock.data.local.HomeStockDatabase
 import com.homestock.data.local.ObjetDao
 import com.homestock.data.local.ZoneDao
 import com.homestock.data.remote.ApiService
+import com.homestock.data.remote.ENRICH_STREAM_CLIENT
 import com.homestock.data.remote.HostSelectionInterceptor
+import com.homestock.data.remote.NasAddress
 import com.homestock.data.remote.RealtimeClient
 import com.homestock.data.repository.SettingsRepository
 import dagger.Module
@@ -24,6 +26,7 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Module
@@ -63,12 +66,28 @@ object AppModule {
             .build()
     }
 
+    /**
+     * Client for the wine-enrichment NDJSON stream. Shares the main client's
+     * pool and interceptors (NAS host rewrite, logging) but has no overall
+     * call timeout — an analysis can sit in the server queue for minutes —
+     * and a 60 s read timeout: the server sends a `{"type":"ping"}` line
+     * every ~15 s, so 60 s of silence means the connection is dead.
+     */
+    @Provides
+    @Singleton
+    @Named(ENRICH_STREAM_CLIENT)
+    fun provideEnrichStreamClient(client: OkHttpClient): OkHttpClient =
+        client.newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+
     @Provides
     @Singleton
     fun provideRetrofit(client: OkHttpClient, gson: Gson): Retrofit =
         Retrofit.Builder()
             // Placeholder base URL; the host interceptor rewrites every request.
-            .baseUrl("http://localhost:8080/")
+            .baseUrl("http://${NasAddress.DEFAULT_HOST}:${NasAddress.DEFAULT_PORT}/")
             .client(client)
             .addConverterFactory(GsonConverterFactory.create(gson))
             .build()
@@ -90,8 +109,10 @@ object AppModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): HomeStockDatabase =
+        // No fallbackToDestructiveMigration(): a schema change without a
+        // Migration must fail loudly in development rather than silently
+        // wipe objets created offline that the NAS has never seen.
         Room.databaseBuilder(context, HomeStockDatabase::class.java, "homestock.db")
-            .fallbackToDestructiveMigration()
             .build()
 
     @Provides
