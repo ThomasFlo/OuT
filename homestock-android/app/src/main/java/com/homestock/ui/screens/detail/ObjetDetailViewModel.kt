@@ -134,7 +134,7 @@ class ObjetDetailViewModel @Inject constructor(
                     it.copy(
                         enriching = false,
                         streamingSummary = null,
-                        enrichmentError = apiErrorMessage(e)
+                        enrichmentError = apiErrorMessage(e, repository.nasAddress())
                             ?: "Échec de l'enrichissement",
                     )
                 }
