@@ -239,6 +239,28 @@ def test_stream_events_with_fake_onemin():
     assert events[-1]["model"] == "gpt-5.5" and calls[-1] == ("gpt-5.5", True)
 
 
+def test_stream_window_reads_the_cuvee_in_the_fiche_name():
+    async def fake(prompt, model, web_search):
+        return '{"summary": "Beau Morgon.", "pairings_ideal": ["Coq au vin"]}', 1700, None
+
+    wine = dict(appellation="Morgon", domaine=None, millesime=2024, type_="Rouge")
+    nom = "Morgon Côte du Py 2024"
+    events = _with_fake_chat(fake, lambda: _collect(**wine, nom=nom))
+    expected = we.compute_window("Morgon", None, 2024, "Rouge", cuvee=nom)
+    assert expected == (2027, 2032, 2036) != we.compute_window("Morgon", None, 2024, "Rouge")
+    # No usable year in the answer: the estimate (with its cuvée) is kept,
+    # sent once, and saved.
+    assert [e["type"] for e in events] == ["started", "window", "summary", "done"]
+    window = events[1]
+    assert (window["apogee_year_min"], window["apogee_year_max"],
+            window["keeping_year_max"]) == expected
+    final = events[-1]["enrichment"]
+    assert (final.apogee_year_min, final.apogee_year_max, final.keeping_year_max) == expected
+    # Without a name, the plain appellation window.
+    events = _with_fake_chat(fake, lambda: _collect(**wine))
+    assert events[1]["keeping_year_max"] == we.compute_window("Morgon", None, 2024, "Rouge")[2]
+
+
 def test_stream_failure_saves_nothing():
     async def fake(prompt, model, web_search):
         raise we.EnrichmentError("Crédits 1min.ai insuffisants (HTTP 402).")
