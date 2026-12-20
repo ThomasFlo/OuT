@@ -7,7 +7,7 @@
 #   2. SAUVEGARDE du NAS (scripts/backup.sh) - pas de sauvegarde, pas de deploiement
 #   3. envoi + extraction du backend
 #   4. envoi de l'APK sous un nom temporaire (+ verification SHA-256 sur le NAS)
-#   5. docker compose up -d --build homestock-api
+#   5. docker compose up -d --build (tous les services, volumes conserves)
 #   6. attente de http://<nas>:<port>/health (90 s max)
 #   7. publication : mv atomique de l'APK + version.json (avec sha256)
 # L'APK n'est donc propose aux telephones qu'une fois le backend repondu.
@@ -145,10 +145,12 @@ fi
 '@
     Invoke-NasScript ($verifyScript.Replace('__DIR__', $NAS_DIR_SH).Replace('__SHA__', $apkSha)) "verification de l'APK sur le NAS"
 
-    # 5. Rebuild homestock-api ------------------------------------------------
-    Write-Host "`n[deploy] Rebuild homestock-api ..."
-    ssh -p $NAS_PORT $NAS_HOST "$DOCKER_COMPOSE -f ${NAS_BACKEND_DIR}/docker-compose.yml up -d --build homestock-api"
-    Assert-NativeOk "docker compose up -d --build homestock-api"
+    # 5. Rebuild + appliquer docker-compose.yml -------------------------------
+    # Tous les services : compose ne recree que ceux dont la config a change
+    # (restart, limites RAM, logs...), les volumes de donnees sont conserves.
+    Write-Host "`n[deploy] docker compose up -d --build ..."
+    ssh -p $NAS_PORT $NAS_HOST "$DOCKER_COMPOSE -f ${NAS_BACKEND_DIR}/docker-compose.yml up -d --build"
+    Assert-NativeOk "docker compose up -d --build"
 
     # 6. Attendre que l'API reponde -------------------------------------------
     $healthUrl = "http://${NAS_IP}:${API_PORT}/health"
