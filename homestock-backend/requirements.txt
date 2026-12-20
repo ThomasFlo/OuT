@@ -2,14 +2,16 @@ fastapi==0.111.0
 uvicorn[standard]==0.30.1
 sqlalchemy==2.0.30
 psycopg2-binary==2.9.9
+# Also pulls numpy, which the pgvector SQLAlchemy type returns vectors as.
 pgvector==0.2.5
 pydantic==2.7.1
-pydantic-settings==2.2.1
+# Required by FastAPI for the multipart photo upload (UploadFile / File).
 python-multipart==0.0.9
-sentence-transformers==2.7.0
 websockets==12.0
-pillow==10.3.0
 # Sync HTTP client used by the wine enrichment service to call the local
 # Ollama daemon. Stdlib `urllib` would work too, but httpx is much cleaner
 # for JSON requests and gives us a single dependency that's easy to swap.
 httpx==0.27.0
+# Removed (never imported by app/): sentence-transformers (+ torch, ~1-2 GB
+# of image and a long build — embeddings run in the separate
+# homestock-embeddings container), pillow, pydantic-settings.

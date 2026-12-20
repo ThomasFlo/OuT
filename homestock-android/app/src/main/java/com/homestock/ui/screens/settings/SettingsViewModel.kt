@@ -1,9 +1,11 @@
 package com.homestock.ui.screens.settings
 
+import com.homestock.data.remote.apiErrorMessage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.homestock.data.local.ZoneEntity
+import com.homestock.data.remote.NasAddress
 import com.homestock.data.remote.dto.AppVersionDto
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.data.repository.AppSettings
@@ -57,10 +59,22 @@ class SettingsViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    /**
+     * Validates and normalises the address (accepts "192.168.1.3",
+     * "192.168.1.3:8080", "http://192.168.1.3:8080/"…) BEFORE persisting it;
+     * an invalid one is reported through [message] and nothing is saved.
+     */
     fun saveNas(host: String, port: Int) {
+        val address = NasAddress.parse(host, port)
+        if (address == null) {
+            _message.value = NasAddress.INVALID_MESSAGE
+            return
+        }
+        _testResult.value = null
         viewModelScope.launch {
-            settingsRepository.setNas(host, port)
-            repository.updateNas(host, port)
+            settingsRepository.setNas(address.host, address.port)
+            repository.updateNas(address.host, address.port)
+            _message.value = "Adresse du NAS enregistrée : $address"
         }
     }
 
@@ -87,14 +101,14 @@ class SettingsViewModel @Inject constructor(
     fun addZone(nom: String) {
         viewModelScope.launch {
             runCatching { repository.createZone(nom, "home", "#4A90D9") }
-                .onFailure { _message.value = "Échec : ${it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
     fun renameZone(zone: ZoneEntity, newNom: String) {
         viewModelScope.launch {
             runCatching { repository.updateZone(zone.copy(nom = newNom)) }
-                .onFailure { _message.value = "Échec : ${it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -104,14 +118,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 repository.updateZone(zone.copy(nom = trimmed, icone = icone, couleur = couleur))
-            }.onFailure { _message.value = "Échec : ${it.message}" }
+            }.onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
     fun toggleZone(zone: ZoneEntity) {
         viewModelScope.launch {
             runCatching { repository.updateZone(zone.copy(actif = !zone.actif)) }
-                .onFailure { _message.value = "Échec : ${it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -119,7 +133,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.deleteZone(zone.id) }
                 .onSuccess { _message.value = "Zone supprimée" }
-                .onFailure { _message.value = "Suppression refusée : ${it.message}" }
+                .onFailure { _message.value = "Suppression refusée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -134,14 +148,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.migrateZone(source.id, targetZoneId, deleteSource = true) }
                 .onSuccess { _message.value = "Zone supprimée, contenu transféré" }
-                .onFailure { _message.value = "Migration échouée : ${it.message}" }
+                .onFailure { _message.value = "Migration échouée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
     fun reorderZones(orderedIds: List<Long>) {
         viewModelScope.launch {
             runCatching { repository.reorderZones(orderedIds) }
-                .onFailure { _message.value = "Réordonnancement échoué : ${it.message}" }
+                .onFailure { _message.value = "Réordonnancement échoué : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -152,7 +166,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.createCategory(nom.trim()) }
                 .onSuccess { _message.value = "Catégorie créée" }
-                .onFailure { _message.value = "Échec : ${it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -161,7 +175,7 @@ class SettingsViewModel @Inject constructor(
         if (trimmed.isBlank() || trimmed == category.nom) return
         viewModelScope.launch {
             runCatching { repository.renameCategory(category.id, trimmed) }
-                .onFailure { _message.value = "Échec : ${it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -169,7 +183,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.deleteCategory(category.id) }
                 .onSuccess { _message.value = "Catégorie supprimée" }
-                .onFailure { _message.value = "Suppression refusée : ${it.message}" }
+                .onFailure { _message.value = "Suppression refusée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -179,14 +193,14 @@ class SettingsViewModel @Inject constructor(
                 repository.migrateCategory(source.id, targetCategoryId, deleteSource = true)
             }
                 .onSuccess { _message.value = "Catégorie supprimée, objets réaffectés" }
-                .onFailure { _message.value = "Migration échouée : ${it.message}" }
+                .onFailure { _message.value = "Migration échouée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
     fun reorderCategories(orderedIds: List<Long>) {
         viewModelScope.launch {
             runCatching { repository.reorderCategories(orderedIds) }
-                .onFailure { _message.value = "Réordonnancement échoué : ${it.message}" }
+                .onFailure { _message.value = "Réordonnancement échoué : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -200,7 +214,7 @@ class SettingsViewModel @Inject constructor(
                 repository.importData(map)
             }
                 .onSuccess { _message.value = "Import réussi" }
-                .onFailure { _message.value = "Échec de l'import : ${it.message}" }
+                .onFailure { _message.value = "Échec de l'import : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 

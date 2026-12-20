@@ -38,8 +38,12 @@ class Zone(Base):
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
     ordre: Mapped[int] = mapped_column(Integer, default=0)
 
+    # ON DELETE RESTRICT (see Emplacement.zone_id): deleting a zone that still
+    # holds emplacements must fail instead of silently wiping them.
+    # passive_deletes="all" stops the ORM from trying to NULL the children's
+    # FK itself, so the database's RESTRICT is the one that answers.
     emplacements: Mapped[list["Emplacement"]] = relationship(
-        back_populates="zone", passive_deletes=True
+        back_populates="zone", passive_deletes="all"
     )
 
 
@@ -47,8 +51,12 @@ class Emplacement(Base):
     __tablename__ = "emplacements"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # RESTRICT, not CASCADE: a bug or a stray DELETE on a zone must never take
+    # its emplacements (and their objects) with it. The API already refuses to
+    # delete a non-empty zone and offers /zones/{id}/migrate instead.
+    # Existing databases are converted by app/migrations.py at startup.
     zone_id: Mapped[int] = mapped_column(
-        ForeignKey("zones.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("zones.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     nom_emplacement: Mapped[str] = mapped_column(String(255), nullable=False)
     photo_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -56,7 +64,7 @@ class Emplacement(Base):
 
     zone: Mapped["Zone"] = relationship(back_populates="emplacements")
     objets: Mapped[list["Objet"]] = relationship(
-        back_populates="emplacement", passive_deletes=True
+        back_populates="emplacement", passive_deletes="all"
     )
 
 
@@ -68,8 +76,11 @@ class Objet(Base):
     nom_embedding: Mapped[list[float] | None] = mapped_column(
         Vector(EMBEDDING_DIM), nullable=True
     )
+    # RESTRICT, not CASCADE: same reasoning as Emplacement.zone_id — objects
+    # are only ever removed one by one (DELETE /objets/{id}), never as a side
+    # effect of deleting their emplacement.
     emplacement_id: Mapped[int] = mapped_column(
-        ForeignKey("emplacements.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("emplacements.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     categorie: Mapped[str] = mapped_column(String(120), default="Autre")
     sous_categorie: Mapped[str | None] = mapped_column(String(255), nullable=True)

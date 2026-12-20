@@ -6,6 +6,7 @@
 - Fuzzy trigram + ILIKE prefix (``pg_trgm``) — handles typos like
   "mandolorian" → "mandalorian" and very short prefixes that the FTS misses.
 """
+import logging
 import re
 
 from fastapi import APIRouter, Depends
@@ -14,17 +15,37 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas
 from ..database import SEMANTIC_THRESHOLD, get_db
-from ..services.embedding import embed_one
+from ..services.embedding import SEARCH_TIMEOUT_S, embed_one
 
 router = APIRouter(prefix="/search", tags=["search"])
+log = logging.getLogger("homestock.search")
 
 RRF_K = 60  # standard RRF damping constant
 FUZZY_THRESHOLD = 0.2  # pg_trgm similarity threshold
 
 
-def _semantic_ranking(db: Session, query: str, limit: int, threshold: float):
-    """Return [(objet_id, cosine_similarity)] above threshold, best first."""
-    vector = embed_one(query)
+def _isolated(db: Session, name: str, fn, *args):
+    """Run one ranker inside a SAVEPOINT.
+
+    In PostgreSQL a failed statement aborts the whole transaction; without
+    the savepoint, e.g. a pgvector error in the semantic ranker would make the
+    full-text and fuzzy rankers fail too and the user would get a 500 instead
+    of degraded-but-useful results.
+    """
+    try:
+        with db.begin_nested():
+            return fn(db, *args)
+    except Exception:  # noqa: BLE001 - degrade, never fail the whole search
+        log.exception("Search ranker %s failed; ignoring it for this query", name)
+        return []
+
+
+def _semantic_ranking(db: Session, vector, limit: int, threshold: float):
+    """Return [(objet_id, cosine_similarity)] above threshold, best first.
+
+    Exact scan (no ANN index): for a household inventory it is fast and,
+    unlike the old IVFFlat index, never misses a row.
+    """
     if vector is None:
         return []
     # pgvector cosine distance operator is <=> ; similarity = 1 - distance.
@@ -72,7 +93,10 @@ def _fulltext_ranking(db: Session, query: str, limit: int):
         "ORDER BY rank DESC LIMIT :lim"
     )
     try:
-        rows = db.execute(sql, {"q": tsq, "lim": limit * 3}).all()
+        # Savepoint: a rejected tsquery must not abort the outer transaction,
+        # otherwise the plainto_tsquery fallback below could never run.
+        with db.begin_nested():
+            rows = db.execute(sql, {"q": tsq, "lim": limit * 3}).all()
     except Exception:
         # If the constructed tsquery is somehow invalid, fall back to plain.
         sql = text(
@@ -132,9 +156,12 @@ def search(req: schemas.SearchRequest, db: Session = Depends(get_db)):
         return []
 
     threshold = req.threshold if req.threshold is not None else SEMANTIC_THRESHOLD
-    semantic = _semantic_ranking(db, query, req.limit, threshold)
-    fulltext = _fulltext_ranking(db, query, req.limit)
-    fuzzy = _fuzzy_ranking(db, query, req.limit)
+    # Short timeout: if the embeddings container is slow or down, answer with
+    # full-text + fuzzy results instead of making the user wait 30 s.
+    vector = embed_one(query, timeout=SEARCH_TIMEOUT_S)
+    semantic = _isolated(db, "semantic", _semantic_ranking, vector, req.limit, threshold)
+    fulltext = _isolated(db, "fulltext", _fulltext_ranking, query, req.limit)
+    fuzzy = _isolated(db, "fuzzy", _fuzzy_ranking, query, req.limit)
     fused = _reciprocal_rank_fusion(semantic, fulltext, fuzzy)[: req.limit]
 
     if not fused:

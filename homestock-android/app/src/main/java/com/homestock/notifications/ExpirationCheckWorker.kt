@@ -27,8 +27,15 @@ class ExpirationCheckWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val settings = settingsRepository.settings.first()
         if (!settings.notificationsEnabled) return Result.success()
-        // Refresh from the NAS when reachable, but never fail the job if offline.
-        runCatching { repository.refreshAll() }
+        if (settings.setupCompleted) {
+            // When WorkManager starts the process on its own, MainViewModel
+            // never ran: point the HTTP client at the saved NAS first (HTTP
+            // only — no WebSocket kept alive from a background job).
+            repository.setNasAddress(settings.nasHost, settings.nasPort)
+            // Refresh (and push offline changes) when reachable, but never
+            // fail the job if offline.
+            runCatching { repository.refreshAll() }
+        }
         val expiring = repository.expiringWithin(3)
         notifier.notify(expiring)
         return Result.success()

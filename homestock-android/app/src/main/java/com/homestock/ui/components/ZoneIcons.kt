@@ -111,3 +111,20 @@ val ZONE_COLORS: List<String> = listOf(
     "#1E88E5", // bright blue
     "#000000", // black
 )
+
+/** Spoken name of a [ZONE_COLORS] swatch (TalkBack), falling back to the hex code. */
+fun zoneColorLabel(hex: String): String = when (hex.uppercase()) {
+    "#4A90D9" -> "Bleu"
+    "#00897B" -> "Bleu-vert"
+    "#E53935" -> "Rouge"
+    "#FB8C00" -> "Orange"
+    "#FDD835" -> "Jaune"
+    "#43A047" -> "Vert"
+    "#8E24AA" -> "Violet"
+    "#D81B60" -> "Rose"
+    "#6D4C41" -> "Marron"
+    "#546E7A" -> "Gris-bleu"
+    "#1E88E5" -> "Bleu vif"
+    "#000000" -> "Noir"
+    else -> hex
+}

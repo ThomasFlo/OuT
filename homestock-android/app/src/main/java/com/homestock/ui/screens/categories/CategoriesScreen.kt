@@ -35,7 +35,7 @@ fun CategoriesScreen(
 
     Column(Modifier.fillMaxSize()) {
         Text(
-            "Parcourir",
+            "Catégories",
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(16.dp),
         )

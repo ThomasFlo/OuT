@@ -6,7 +6,11 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [ZoneEntity::class, EmplacementEntity::class, ObjetEntity::class],
     version = 1,
-    exportSchema = false,
+    // Schema JSON goes to app/schemas (see room.schemaLocation in
+    // build.gradle.kts). Commit it: any future version bump MUST ship a
+    // Migration written against it — there is no destructive fallback, so
+    // local-only (pendingSync / pendingDelete) rows are never wiped.
+    exportSchema = true,
 )
 abstract class HomeStockDatabase : RoomDatabase() {
     abstract fun zoneDao(): ZoneDao

@@ -5,6 +5,24 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+// ---- Optional explicit signing keystore (see ../KEYSTORE.md) ----
+// When HOMESTOCK_KEYSTORE (Gradle property, e.g. in ~/.gradle/gradle.properties,
+// or environment variable) points to an existing keystore file, debug builds
+// are signed with it. Otherwise nothing changes: AGP signs debug builds with
+// ~/.android/debug.keystore exactly as before.
+val homestockSetting: (String) -> String? = { name ->
+    (findProperty(name)?.toString() ?: System.getenv(name))?.trim()?.takeIf { it.isNotEmpty() }
+}
+val homestockKeystoreFile: java.io.File? = homestockSetting("HOMESTOCK_KEYSTORE")?.let { path ->
+    val candidate = file(path)
+    if (candidate.isFile) {
+        candidate
+    } else {
+        logger.warn("HOMESTOCK_KEYSTORE=$path : fichier introuvable, signature debug par défaut.")
+        null
+    }
+}
+
 android {
     namespace = "com.homestock"
     compileSdk = 34
@@ -21,7 +39,24 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    signingConfigs {
+        if (homestockKeystoreFile != null) {
+            create("homestock") {
+                storeFile = homestockKeystoreFile
+                // Defaults = Android debug keystore conventions.
+                storePassword = homestockSetting("HOMESTOCK_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = homestockSetting("HOMESTOCK_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = homestockSetting("HOMESTOCK_KEY_PASSWORD") ?: "android"
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            if (homestockKeystoreFile != null) {
+                signingConfig = signingConfigs.getByName("homestock")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -50,6 +85,14 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+// Room exports its schema JSON here (commit app/schemas/): every future
+// database version bump needs a Migration written against it.
+kapt {
+    arguments {
+        arg("room.schemaLocation", "$projectDir/schemas")
     }
 }
 

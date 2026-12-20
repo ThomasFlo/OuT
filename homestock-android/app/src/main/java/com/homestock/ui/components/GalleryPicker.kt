@@ -1,5 +1,6 @@
 package com.homestock.ui.components
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,7 +53,11 @@ fun GalleryPickerButton(
         val uri = pendingUri ?: return@LaunchedEffect
         val bytes = withContext(Dispatchers.IO) { compressImageUri(context, uri) }
         pendingUri = null
-        if (bytes != null) onBytes(bytes)
+        if (bytes != null) {
+            onBytes(bytes)
+        } else {
+            Toast.makeText(context, "Impossible de lire cette image", Toast.LENGTH_SHORT).show()
+        }
     }
 
     OutlinedButton(

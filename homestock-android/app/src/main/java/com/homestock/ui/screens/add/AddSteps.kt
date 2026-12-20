@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -17,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -89,6 +95,9 @@ fun StepObjet(
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("L'objet", style = MaterialTheme.typography.titleLarge)
+        if (state.locationPrefilled) {
+            PrefilledLocation(viewModel, state)
+        }
         OutlinedTextField(
             value = state.nom,
             onValueChange = { v -> viewModel.update { it.copy(nom = v) } },
@@ -189,6 +198,58 @@ fun StepLocalisation(
                 onCamera = onCamera,
                 onGalleryBytes = onGalleryBytes,
             )
+            // An emplacement photo taken while an EXISTING emplacement is
+            // selected updates that emplacement on save — say so.
+            val selectedEmp = emplacements.firstOrNull { it.id == state.emplacementId }
+            if (selectedEmp != null && state.photoEmplacementUrl != null) {
+                Text(
+                    if (selectedEmp.photoUrl.isNullOrBlank()) {
+                        "Cette photo sera ajoutée à « ${selectedEmp.nomEmplacement} »."
+                    } else {
+                        "Cette photo remplacera celle de « ${selectedEmp.nomEmplacement} »."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "Ajouter ici" / rafale: zone + emplacement are already known, so the
+ * localisation step is skipped. Shows where the object will go, with a way
+ * to change it.
+ */
+@Composable
+private fun PrefilledLocation(viewModel: AddObjetViewModel, state: AddFormState) {
+    val zones by viewModel.zones.collectAsStateWithLifecycle()
+    val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
+    val zoneNom = zones.firstOrNull { it.id == state.zoneId }?.nom
+    val empNom = emplacements.firstOrNull { it.id == state.emplacementId }?.nomEmplacement
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Place, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                buildString {
+                    append(zoneNom ?: "Zone")
+                    append("  →  ")
+                    append(empNom ?: "Emplacement")
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = viewModel::changeLocation) { Text("Changer") }
         }
     }
 }

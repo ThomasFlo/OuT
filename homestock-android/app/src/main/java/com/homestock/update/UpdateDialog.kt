@@ -8,7 +8,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -16,15 +15,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * Drop-in composable that performs a one-shot update check at composition
- * and displays a dialog walking the user through download → install when a
- * newer release is published on the NAS.
+ * Drop-in composable showing a dialog that walks the user through
+ * download → install when a newer release is published on the NAS. The
+ * check itself runs once in [UpdateViewModel]'s init, so recompositions and
+ * rotations don't re-trigger it.
  */
 @Composable
 fun UpdateGate(viewModel: UpdateViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) { viewModel.checkOnce() }
 
     when (val s = state) {
         UpdateState.Idle -> Unit
@@ -58,7 +56,7 @@ fun UpdateGate(viewModel: UpdateViewModel = hiltViewModel()) {
             title = { Text("Téléchargement…") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("HomeStock ${s.info.versionName}")
+                    Text("oùT ${s.info.versionName}")
                     LinearProgressIndicator(modifier = Modifier)
                 }
             },
@@ -74,7 +72,7 @@ fun UpdateGate(viewModel: UpdateViewModel = hiltViewModel()) {
                         "Le téléchargement est terminé et vérifié. " +
                             "L'installeur Android va s'ouvrir."
                     } else {
-                        "Pour installer la mise à jour, autorisez HomeStock à " +
+                        "Pour installer la mise à jour, autorisez oùT à " +
                             "installer des applications dans les paramètres système. " +
                             "Vous reviendrez ensuite ici."
                     },
@@ -83,8 +81,9 @@ fun UpdateGate(viewModel: UpdateViewModel = hiltViewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     if (viewModel.canInstallPackages()) {
+                        // The ViewModel re-verifies the APK, then launches
+                        // the installer (→ Idle) or shows why it refused.
                         viewModel.install(s.file)
-                        viewModel.dismiss()
                     } else {
                         viewModel.openInstallSettings()
                     }

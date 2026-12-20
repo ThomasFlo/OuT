@@ -15,11 +15,18 @@ interface ZoneDao {
     @Query("SELECT * FROM zones WHERE id = :id")
     suspend fun getById(id: Long): ZoneEntity?
 
+    @Query("SELECT * FROM zones")
+    suspend fun getAllOnce(): List<ZoneEntity>
+
+    @Query("SELECT id FROM zones")
+    suspend fun getAllIds(): List<Long>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(zones: List<ZoneEntity>)
 
-    @Query("DELETE FROM zones WHERE id NOT IN (:ids)")
-    suspend fun deleteMissing(ids: List<Long>)
+    /** Callers must chunk [ids] (SQLite caps bound variables at 999 on API 30). */
+    @Query("DELETE FROM zones WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 }
 
 @Dao
@@ -36,11 +43,18 @@ interface EmplacementDao {
     @Query("SELECT COUNT(*) FROM emplacements WHERE zoneId = :zoneId")
     suspend fun countByZone(zoneId: Long): Int
 
+    @Query("SELECT * FROM emplacements")
+    suspend fun getAllOnce(): List<EmplacementEntity>
+
+    @Query("SELECT id FROM emplacements")
+    suspend fun getAllIds(): List<Long>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<EmplacementEntity>)
 
-    @Query("DELETE FROM emplacements WHERE id NOT IN (:ids)")
-    suspend fun deleteMissing(ids: List<Long>)
+    /** Callers must chunk [ids] (SQLite caps bound variables at 999 on API 30). */
+    @Query("DELETE FROM emplacements WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 }
 
 @Dao
@@ -80,6 +94,13 @@ interface ObjetDao {
     @Query("SELECT * FROM objets WHERE localId = :localId")
     suspend fun getByLocalId(localId: Long): ObjetEntity?
 
+    @Query("SELECT * FROM objets WHERE localId = :localId")
+    fun observeByLocalId(localId: Long): Flow<ObjetEntity?>
+
+    /** Rows created/edited/deleted on this phone that the NAS has not acknowledged yet. */
+    @Query("SELECT COUNT(*) FROM objets WHERE pendingSync = 1 OR pendingDelete = 1")
+    fun observePendingCount(): Flow<Int>
+
     @Query("SELECT * FROM objets WHERE serverId = :serverId")
     suspend fun getByServerId(serverId: Long): ObjetEntity?
 
@@ -107,6 +128,21 @@ interface ObjetDao {
     @Query("DELETE FROM objets WHERE localId = :localId")
     suspend fun deleteByLocalId(localId: Long)
 
-    @Query("DELETE FROM objets WHERE serverId IS NOT NULL AND serverId NOT IN (:ids) AND pendingSync = 0")
-    suspend fun deleteMissing(ids: List<Long>)
+    /** Server ids of rows fully in sync with the NAS (never the pending ones). */
+    @Query(
+        "SELECT serverId FROM objets WHERE serverId IS NOT NULL " +
+            "AND pendingSync = 0 AND pendingDelete = 0"
+    )
+    suspend fun getSyncedServerIds(): List<Long>
+
+    /**
+     * Drops synced rows whose server id disappeared from the NAS. Rows with
+     * local-only changes (pendingSync / pendingDelete) are never touched.
+     * Callers must chunk [serverIds] (SQLite caps bound variables at 999 on API 30).
+     */
+    @Query(
+        "DELETE FROM objets WHERE serverId IN (:serverIds) " +
+            "AND pendingSync = 0 AND pendingDelete = 0"
+    )
+    suspend fun deleteSyncedByServerIds(serverIds: List<Long>)
 }

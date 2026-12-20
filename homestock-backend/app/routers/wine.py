@@ -1,22 +1,28 @@
 """Cave à vins endpoints: listing, stats, enrichment and 'open a bottle'."""
 import json
+import logging
+from contextlib import aclosing
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas
-from ..database import get_db
+from ..database import SessionLocal, get_db
 from ..services.websocket import broadcast_sync
 from ..services.wine_enrichment import (
     EnrichmentDisabled,
     EnrichmentError,
+    WineEnrichment,
     enrich_wine,
     enrich_wine_stream,
     MODEL as ENRICHMENT_MODEL,
 )
+
+log = logging.getLogger("homestock.wine")
 
 router = APIRouter(prefix="/vins", tags=["vins"])
 
@@ -56,154 +62,171 @@ def wine_stats(db: Session = Depends(get_db)):
     }
 
 
-@router.post("/{objet_id}/enrich", response_model=schemas.ObjetOut)
-async def enrich_vin(objet_id: int, db: Session = Depends(get_db)):
-    """Call the local LLM to fill in the sommelier-derived fields on this wine.
-
-    Idempotent: running it twice simply refreshes the enrichment.
-    Returns 503 when no LLM is configured so the client can show a
-    friendly message instead of a generic error.
-
-    Async on purpose — the Ollama call can take 60-180 s on a CPU NAS
-    during cold start; running sync would tie up a FastAPI worker thread
-    for the whole duration and cause the API's TCP accept queue to
-    overflow under burst clicks (silent SYN drops → Android ConnectException).
-    """
+def _load_wine_args(db: Session, objet_id: int) -> dict:
     obj = (
         db.query(models.Objet)
-        .options(joinedload(models.Objet.vin), joinedload(models.Objet.emplacement))
+        .options(joinedload(models.Objet.vin))
         .filter(models.Objet.id == objet_id)
         .first()
     )
     if not obj or not obj.vin:
         raise HTTPException(404, "Vin introuvable")
+    # Plain values only: ORM instances must not outlive the request session.
+    return dict(
+        appellation=obj.vin.appellation,
+        domaine=obj.vin.domaine,
+        millesime=obj.vin.millesime,
+        type_=obj.vin.type,
+    )
 
-    try:
-        result = await enrich_wine(
-            appellation=obj.vin.appellation,
-            domaine=obj.vin.domaine,
-            millesime=obj.vin.millesime,
-            type_=obj.vin.type,
+
+def _merge_text(current: str | None, new: str | None, authoritative: bool) -> str | None:
+    """Never replace something with nothing; only a full LLM answer may
+    replace an existing text, a partial one only fills an empty field."""
+    if not new:
+        return current
+    if authoritative or not current:
+        return new
+    return current
+
+
+def _persist_enrichment(objet_id: int, final: WineEnrichment) -> dict | None:
+    """Write an enrichment result with its own short-lived session.
+
+    Runs in the threadpool. Returns the serialized ObjetOut, or None if the
+    wine vanished meanwhile. Only the enrichment columns of the `vins` row
+    are touched. The years always come from compute_window(); the LLM texts
+    only overwrite existing ones when the answer is complete.
+    """
+    with SessionLocal() as s:
+        obj = (
+            s.query(models.Objet)
+            .options(joinedload(models.Objet.vin), joinedload(models.Objet.emplacement))
+            .filter(models.Objet.id == objet_id)
+            .first()
         )
+        if not obj or not obj.vin:
+            return None
+        v = obj.vin
+        authoritative = final.llm_status in ("ok", "truncated")
+        v.apogee_year_min = final.apogee_year_min
+        v.apogee_year_max = final.apogee_year_max
+        v.keeping_year_max = final.keeping_year_max
+        v.enrichment_summary = _merge_text(v.enrichment_summary, final.summary, authoritative)
+        # Lists are stored comma-joined; the Android client splits on ", ".
+        v.pairings_ideal = _merge_text(
+            v.pairings_ideal, ", ".join(final.pairings_ideal), authoritative)
+        v.pairings_possible = _merge_text(
+            v.pairings_possible, ", ".join(final.pairings_possible), authoritative)
+        v.enriched_at = datetime.utcnow()
+        if authoritative:
+            source = ENRICHMENT_MODEL
+        elif final.llm_status == "partial":
+            source = f"{ENRICHMENT_MODEL} (partiel)"
+        else:
+            source = "dates seules"
+        v.enrichment_source = source[:64]
+        s.commit()
+        s.refresh(obj)
+        return schemas.ObjetOut.model_validate(obj).model_dump(mode="json")
+
+
+@router.post("/{objet_id}/enrich", response_model=schemas.ObjetOut)
+async def enrich_vin(objet_id: int, db: Session = Depends(get_db)):
+    """Fill in the drinking window (computed) and the sommelier note (local LLM).
+
+    Same pipeline as /enrich/stream, without progress events. Idempotent.
+    503 when no LLM is configured, 502 when nothing at all could be produced.
+    If the LLM fails or times out, the computed window is still saved (200).
+    """
+    wine_args = _load_wine_args(db, objet_id)
+    # Don't pin a pooled DB connection for the whole (minutes-long) LLM call.
+    db.close()
+    try:
+        result = await enrich_wine(**wine_args)
     except EnrichmentDisabled as exc:
         raise HTTPException(503, str(exc))
     except EnrichmentError as exc:
         raise HTTPException(502, str(exc))
 
-    obj.vin.enrichment_summary = result.summary or None
-    obj.vin.apogee_year_min = result.apogee_year_min
-    obj.vin.apogee_year_max = result.apogee_year_max
-    obj.vin.keeping_year_max = result.keeping_year_max
-    # Persist the lists as comma-joined text to keep the schema small;
-    # the Android client splits on ", ".
-    obj.vin.pairings_ideal = ", ".join(result.pairings_ideal) or None
-    obj.vin.pairings_possible = ", ".join(result.pairings_possible) or None
-    obj.vin.enriched_at = datetime.utcnow()
-    obj.vin.enrichment_source = ENRICHMENT_MODEL
-    db.commit()
-    db.refresh(obj)
-    broadcast_sync("objet", "updated", obj.id)
-    return obj
+    payload = await run_in_threadpool(_persist_enrichment, objet_id, result)
+    if payload is None:
+        raise HTTPException(404, "Le vin a été supprimé pendant l'analyse.")
+    broadcast_sync("objet", "updated", objet_id)
+    return payload
+
+
+def _ndjson(event: dict) -> str:
+    return json.dumps(event, ensure_ascii=False) + "\n"
 
 
 @router.post("/{objet_id}/enrich/stream")
 async def enrich_vin_stream(objet_id: int, db: Session = Depends(get_db)):
-    """Streaming variant of /enrich.
+    """Streaming variant of /enrich (application/x-ndjson, one event per line):
 
-    Returns a newline-delimited JSON stream (application/x-ndjson) with
-    progressive events while Llama generates:
+      {"type":"started"}
+      {"type":"window","apogee_year_min":2028,"apogee_year_max":2033,
+       "keeping_year_max":2038}                      ← computed instantly
+                                                       (years may be null)
+      {"type":"queued","position":1}                 ← another analysis runs;
+                                                       re-sent when it changes
+      {"type":"ping"}                                ← heartbeat after ~15 s
+                                                       without other events
+      {"type":"summary","text":"Le Moulin-à-Vent…"}  ← cumulative summary
+      {"type":"done","objet":{...ObjetOut...}}       ← terminal, after persist
+      {"type":"error","message":"…","code"?:"…"}     ← terminal on failure
 
-      {"type":"summary","text":"Le Moulin-à-Vent..."}   ← partial summary,
-                                                          updated every time
-                                                          the model emits a
-                                                          new chunk
-      {"type":"done","objet":{...full ObjetOut DTO...}} ← terminal event
-                                                          after sanity checks
-                                                          and DB persist
-      {"type":"error","message":"..."}                   ← on failure
-
-    The client reads line by line and updates the wine fiche live, so the
-    user sees the sommelier sentence type out instead of staring at a
-    frozen "Analyse…" for 60-90 s.
+    If the LLM fails or times out, the computed window is still persisted and
+    `done` is sent (the summary may be missing or partial).
     """
-    obj = (
-        db.query(models.Objet)
-        .options(joinedload(models.Objet.vin), joinedload(models.Objet.emplacement))
-        .filter(models.Objet.id == objet_id)
-        .first()
-    )
-    if not obj or not obj.vin:
-        raise HTTPException(404, "Vin introuvable")
-
-    vin = obj.vin  # bound names for the closure
+    wine_args = _load_wine_args(db, objet_id)
 
     async def emit():
         try:
             final = None
-            async for event in enrich_wine_stream(
-                appellation=vin.appellation,
-                domaine=vin.domaine,
-                millesime=vin.millesime,
-                type_=vin.type,
-            ):
-                t = event.get("type")
-                if t == "started":
-                    yield json.dumps({"type": "started"}) + "\n"
-                elif t == "summary":
-                    yield json.dumps({
-                        "type": "summary", "text": event["text"],
-                    }, ensure_ascii=False) + "\n"
-                elif t == "done":
-                    final = event["enrichment"]
+            async with aclosing(enrich_wine_stream(**wine_args)) as events:
+                async for event in events:
+                    if event.get("type") == "done":
+                        final = event["enrichment"]
+                    else:
+                        yield _ndjson(event)
             if final is None:
-                yield json.dumps({
+                yield _ndjson({
                     "type": "error",
-                    "message": "Stream terminé sans résultat.",
-                }) + "\n"
+                    "message": "L'analyse s'est terminée sans résultat. Réessaie.",
+                })
                 return
 
-            vin.enrichment_summary = final.summary or None
-            vin.apogee_year_min = final.apogee_year_min
-            vin.apogee_year_max = final.apogee_year_max
-            vin.keeping_year_max = final.keeping_year_max
-            vin.pairings_ideal = ", ".join(final.pairings_ideal) or None
-            vin.pairings_possible = ", ".join(final.pairings_possible) or None
-            vin.enriched_at = datetime.utcnow()
-            vin.enrichment_source = ENRICHMENT_MODEL
-            db.commit()
-            db.refresh(obj)
-            broadcast_sync("objet", "updated", obj.id)
-
-            # Send the persisted ObjetOut as the terminal payload so the
-            # client can drop the streaming dialog state and render the
-            # final fiche.
-            payload = schemas.ObjetOut.model_validate(obj).model_dump(
-                mode="json"
-            )
-            yield json.dumps({"type": "done", "objet": payload},
-                             ensure_ascii=False) + "\n"
+            # The request-scoped `db` session is already CLOSED here:
+            # FastAPI >= 0.106 runs the teardown of yield-dependencies
+            # before the StreamingResponse body is iterated. Persist with a
+            # fresh, short-lived session in the threadpool instead.
+            payload = await run_in_threadpool(_persist_enrichment, objet_id, final)
+            if payload is None:
+                yield _ndjson({
+                    "type": "error",
+                    "message": "Le vin a été supprimé pendant l'analyse.",
+                })
+                return
+            broadcast_sync("objet", "updated", objet_id)
+            yield _ndjson({"type": "done", "objet": payload})
         except EnrichmentDisabled as exc:
-            yield json.dumps({
-                "type": "error", "message": str(exc),
-                "code": "disabled",
-            }) + "\n"
+            yield _ndjson({"type": "error", "message": str(exc), "code": "disabled"})
         except EnrichmentError as exc:
-            yield json.dumps({
-                "type": "error", "message": str(exc),
-            }) + "\n"
+            yield _ndjson({"type": "error", "message": str(exc)})
         except Exception as exc:  # noqa: BLE001 — never close the stream silently
-            # Anything else (DB write, Pydantic dump, network…) used to bubble
-            # up and FastAPI closed the connection abruptly. From the client
-            # that looked like a generic "Échec de l'enrichissement" with no
-            # real reason. Now we surface the actual error message instead.
-            import traceback
-            traceback.print_exc()
-            yield json.dumps({
+            log.exception("Wine enrichment stream failed for objet %d", objet_id)
+            yield _ndjson({
                 "type": "error",
                 "message": f"Erreur serveur : {type(exc).__name__}: {exc}"[:300],
-            }) + "\n"
+            })
 
-    return StreamingResponse(emit(), media_type="application/x-ndjson")
+    return StreamingResponse(
+        emit(),
+        media_type="application/x-ndjson",
+        # Keep reverse proxies (NAS nginx…) from buffering the heartbeats.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/priority", response_model=list[schemas.WinePriorityItem])

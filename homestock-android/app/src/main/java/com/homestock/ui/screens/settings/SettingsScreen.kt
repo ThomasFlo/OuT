@@ -38,10 +38,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,17 +54,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.data.local.ZoneEntity
+import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.ui.components.ReorderableColumn
 import com.homestock.ui.components.ZONE_COLORS
 import com.homestock.ui.components.ZoneIcons
+import com.homestock.ui.components.needsNotificationPermission
 import com.homestock.ui.components.parseColor
+import com.homestock.ui.components.showWithSettingsAction
+import com.homestock.ui.components.zoneColorLabel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
@@ -72,6 +90,42 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
     val message by viewModel.message.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Android 13+: notifications need a runtime permission. Re-checked on
+    // every resume so coming back from the system settings updates the hint.
+    var notifPermissionMissing by remember { mutableStateOf(needsNotificationPermission(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifPermissionMissing = needsNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notifPermissionMissing = !granted
+        if (granted) {
+            viewModel.setNotificationsEnabled(true)
+        } else {
+            // Without the permission the alerts can't show: keep the switch
+            // honest and point to the system settings.
+            viewModel.setNotificationsEnabled(false)
+            scope.launch {
+                snackbarHostState.showWithSettingsAction(
+                    context,
+                    "Notifications refusées : autorisez-les dans les paramètres Android.",
+                )
+            }
+        }
+    }
+    fun requestNotificationPermission() {
+        notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     val current = settings ?: return
     var host by remember(current.nasHost) { mutableStateOf(current.nasHost) }
@@ -95,21 +149,52 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) scope.launch {
-            val json = viewModel.exportJson()
-            context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-            Toast.makeText(context, "Export terminé", Toast.LENGTH_SHORT).show()
+            try {
+                val json = viewModel.exportJson()
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw java.io.IOException("Impossible d'ouvrir le fichier choisi")
+                    stream.use { it.write(json.toByteArray()) }
+                }
+                Toast.makeText(context, "Export terminé", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "Échec de l'export : ${apiErrorMessage(e) ?: "erreur inconnue"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri ->
-        if (uri != null) {
-            val text = context.contentResolver.openInputStream(uri)
-                ?.bufferedReader()?.use { it.readText() }
-            if (!text.isNullOrBlank()) viewModel.importJson(text)
+        if (uri != null) scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()?.use { it.readText() }
+                }
+                if (text.isNullOrBlank()) {
+                    Toast.makeText(context, "Fichier vide ou illisible", Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.importJson(text)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "Lecture du fichier impossible : ${e.message ?: "erreur inconnue"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -166,8 +251,26 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
             Text("Notifications d'expiration", Modifier.weight(1f))
             Switch(
                 checked = current.notificationsEnabled,
-                onCheckedChange = viewModel::setNotificationsEnabled,
+                onCheckedChange = { enabled ->
+                    if (enabled && needsNotificationPermission(context)) {
+                        // Saved as enabled only once Android grants it.
+                        requestNotificationPermission()
+                    } else {
+                        viewModel.setNotificationsEnabled(enabled)
+                    }
+                },
             )
+        }
+        if (current.notificationsEnabled && notifPermissionMissing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Android bloque les notifications de l'app : les alertes ne s'afficheront pas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { requestNotificationPermission() }) { Text("Autoriser") }
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Mode debug (scores de recherche)", Modifier.weight(1f))
@@ -296,7 +399,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         HorizontalDivider()
         Text("Sauvegarde", fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { exportLauncher.launch("homestock-export.json") }) {
+            OutlinedButton(onClick = { exportLauncher.launch("ouT-export.json") }) {
                 Text("Exporter (JSON)")
             }
             OutlinedButton(onClick = { importLauncher.launch("application/json") }) {
@@ -307,6 +410,11 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         HorizontalDivider()
         VersionSection()
         Spacer(Modifier.height(24.dp))
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier.align(Alignment.BottomCenter),
+    )
     }
 
     editingZone?.let { zone ->
@@ -689,7 +797,11 @@ private fun ZoneAppearancePicker(
                             if (selected) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
                         )
-                        .clickable { onIconSelected(item.key) },
+                        .clickable { onIconSelected(item.key) }
+                        .semantics {
+                            role = Role.RadioButton
+                            this.selected = selected
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -707,6 +819,7 @@ private fun ZoneAppearancePicker(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ZONE_COLORS.forEach { hex ->
                 val selected = hex.equals(selectedColor, ignoreCase = true)
+                val label = zoneColorLabel(hex)
                 Box(
                     modifier = Modifier
                         .padding(vertical = 2.dp)
@@ -720,7 +833,12 @@ private fun ZoneAppearancePicker(
                                 CircleShape,
                             ) else Modifier,
                         )
-                        .clickable { onColorSelected(hex) },
+                        .clickable(onClickLabel = "Choisir $label") { onColorSelected(hex) }
+                        .semantics {
+                            contentDescription = "Couleur $label"
+                            role = Role.RadioButton
+                            this.selected = selected
+                        },
                 )
             }
         }

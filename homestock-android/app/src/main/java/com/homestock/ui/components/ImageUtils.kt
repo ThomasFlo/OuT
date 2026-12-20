@@ -9,15 +9,34 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** Decode, fix orientation, downscale to <= maxDim and JPEG-compress for upload. */
-fun compressImageFile(file: File, maxDim: Int = 800, quality: Int = 80): ByteArray {
-    val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-        ?: return file.readBytes()
-    val rotated = applyExifRotation(file, bitmap)
-    val scaled = downscale(rotated, maxDim)
-    return ByteArrayOutputStream().use { out ->
-        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+/**
+ * Upper bound (longest side, px) for the bitmap we actually decode in memory.
+ * A 50 MP Pixel shot decoded at full size is ~200 MB of ARGB pixels and can
+ * OOM; decoding with a power-of-two inSampleSize first keeps it near 2048 px
+ * before the final downscale to [maxDim].
+ */
+private const val DECODE_MAX_DIM = 2048
+
+/**
+ * Decode (subsampled), downscale to <= [maxDim], fix EXIF orientation and
+ * JPEG-compress for upload. Returns null when the file cannot be decoded or
+ * memory runs out, so callers can tell the user instead of crashing.
+ */
+fun compressImageFile(file: File, maxDim: Int = 800, quality: Int = 80): ByteArray? {
+    return try {
+        val decoded = decodeSampled(file, DECODE_MAX_DIM) ?: return null
+        val scaled = downscale(decoded, maxDim)
+        if (scaled !== decoded) decoded.recycle()
+        val rotated = applyExifRotation(file, scaled)
+        if (rotated !== scaled) scaled.recycle()
+        val out = ByteArrayOutputStream()
+        rotated.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        rotated.recycle()
         out.toByteArray()
+    } catch (oom: OutOfMemoryError) {
+        null
+    } catch (e: Exception) {
+        null
     }
 }
 
@@ -33,16 +52,45 @@ fun compressImageUri(
     maxDim: Int = 800,
     quality: Int = 80,
 ): ByteArray? {
-    val tmp = File.createTempFile("gallery", ".img", context.cacheDir)
+    val tmp = runCatching { File.createTempFile("gallery", ".img", context.cacheDir) }
+        .getOrNull() ?: return null
     return try {
         val copied = context.contentResolver.openInputStream(uri)?.use { input ->
             tmp.outputStream().use { out -> input.copyTo(out) }
         }
         if (copied == null) null else compressImageFile(tmp, maxDim, quality)
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        null
+    } catch (oom: OutOfMemoryError) {
         null
     } finally {
         tmp.delete()
+    }
+}
+
+/** Two-pass decode: read the bounds only, then decode with a power-of-two sample size. */
+private fun decodeSampled(file: File, maxDecodeDim: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    val width = bounds.outWidth
+    val height = bounds.outHeight
+    if (width <= 0 || height <= 0) return null
+
+    var sample = 1
+    val largest = maxOf(width, height)
+    while (largest / sample > maxDecodeDim) sample *= 2
+
+    return try {
+        BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        )
+    } catch (oom: OutOfMemoryError) {
+        // One retry at half the resolution before giving up.
+        BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample * 2 },
+        )
     }
 }
 
@@ -52,7 +100,12 @@ private fun downscale(bitmap: Bitmap, maxDim: Int): Bitmap {
     val largest = maxOf(w, h)
     if (largest <= maxDim) return bitmap
     val ratio = maxDim.toFloat() / largest
-    return Bitmap.createScaledBitmap(bitmap, (w * ratio).toInt(), (h * ratio).toInt(), true)
+    return Bitmap.createScaledBitmap(
+        bitmap,
+        (w * ratio).toInt().coerceAtLeast(1),
+        (h * ratio).toInt().coerceAtLeast(1),
+        true,
+    )
 }
 
 private fun applyExifRotation(file: File, bitmap: Bitmap): Bitmap {
@@ -69,3 +122,11 @@ private fun applyExifRotation(file: File, bitmap: Bitmap): Bitmap {
     val matrix = Matrix().apply { postRotate(degrees) }
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }
+
+/**
+ * Store photo paths relative ("/photos/x.jpg", as returned by the upload
+ * endpoint once prefixed with the NAS base URL) so a NAS address change
+ * keeps them valid.
+ */
+fun relativePhotoPath(url: String): String =
+    if (url.contains("/photos/")) "/photos/" + url.substringAfter("/photos/") else url
