@@ -43,7 +43,8 @@ class SettingsRepository(private val context: Context) {
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
             nasHost = p[Keys.HOST] ?: NasAddress.DEFAULT_HOST,
-            nasPort = p[Keys.PORT] ?: NasAddress.DEFAULT_PORT,
+            nasPort = p[Keys.PORT]?.let { if (it == 8080) NasAddress.DEFAULT_PORT else it }
+                ?: NasAddress.DEFAULT_PORT,
             user1 = p[Keys.USER1] ?: "Utilisateur 1",
             user2 = p[Keys.USER2] ?: "Utilisateur 2",
             currentUser = p[Keys.CURRENT] ?: (p[Keys.USER1] ?: "Utilisateur 1"),

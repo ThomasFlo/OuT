@@ -11,18 +11,21 @@
 #   6. attente de http://<nas>:<port>/health (90 s max)
 #   7. publication : mv atomique de l'APK + version.json (avec sha256)
 # L'APK n'est donc propose aux telephones qu'une fois le backend repondu.
+# Pour sauter la sauvegarde apres une sauvegarde precedente :
+#   $env:HOMESTOCK_SKIP_BACKUP = "1"
 # Compatible Windows PowerShell 5.1.
 # =============================================================================
 
 $ErrorActionPreference = "Stop"
 
 # -- Config -------------------------------------------------------------------
-$NAS_HOST        = "tomflo@192.168.1.3"
+$NAS_HOST        = "tomsuperflo@192.168.1.3"
 $NAS_PORT        = "9222"
 $NAS_BACKEND_DIR = "~/homestock-backend"
 $DOCKER_COMPOSE  = "/Volume2/@apps/DockerEngine/dockerd/bin/docker-compose"
-$API_PORT        = "8080"
+$API_PORT        = "8098"
 $HEALTH_TIMEOUT_S = 90
+$SKIP_NAS_BACKUP = ($env:HOMESTOCK_SKIP_BACKUP -eq "1")
 
 $REPO            = "C:\Users\thoma\OuT"
 $ANDROID_PROJECT = "$REPO\homestock-android"
@@ -77,12 +80,13 @@ try {
     if (-not (Test-Path $BACKUP_SCRIPT)) { Fail "script de sauvegarde introuvable : $BACKUP_SCRIPT" }
 
     # 2. Sauvegarde du NAS AVANT toute modification ---------------------------
-    Write-Host "`n[deploy] Sauvegarde du NAS (backup.sh) ..."
-    ssh -p $NAS_PORT $NAS_HOST "mkdir -p ${NAS_BACKEND_DIR}/scripts"
-    Assert-NativeOk "creation du dossier scripts sur le NAS"
-    scp -O -P $NAS_PORT $BACKUP_SCRIPT "${NAS_HOST}:${NAS_BACKEND_DIR}/scripts/backup.sh.upload"
-    Assert-NativeOk "envoi de backup.sh"
-    $backupScript = @'
+    if (-not $SKIP_NAS_BACKUP) {
+        Write-Host "`n[deploy] Sauvegarde du NAS (backup.sh) ..."
+        ssh -p $NAS_PORT $NAS_HOST "mkdir -p ${NAS_BACKEND_DIR}/scripts"
+        Assert-NativeOk "creation du dossier scripts sur le NAS"
+        scp -O -P $NAS_PORT $BACKUP_SCRIPT "${NAS_HOST}:${NAS_BACKEND_DIR}/scripts/backup.sh.upload"
+        Assert-NativeOk "envoi de backup.sh"
+        $backupScript = @'
 set -e
 D="__DIR__"
 tr -d '\r' < "$D/scripts/backup.sh.upload" > "$D/scripts/backup.sh.tmp"
@@ -91,8 +95,11 @@ rm -f "$D/scripts/backup.sh.upload"
 chmod +x "$D/scripts/backup.sh"
 BACKEND_DIR="$D" sh "$D/scripts/backup.sh"
 '@
-    Invoke-NasScript ($backupScript.Replace('__DIR__', $NAS_DIR_SH)) "sauvegarde NAS (backup.sh) - deploiement annule, rien n'a ete modifie"
-    Write-Host "[deploy] Sauvegarde OK"
+        Invoke-NasScript ($backupScript.Replace('__DIR__', $NAS_DIR_SH)) "sauvegarde NAS (backup.sh) - deploiement annule, rien n'a ete modifie"
+        Write-Host "[deploy] Sauvegarde OK"
+    } else {
+        Write-Host "`n[deploy] Sauvegarde sautee (HOMESTOCK_SKIP_BACKUP=1)"
+    }
 
     # 3. Backend --------------------------------------------------------------
     Write-Host "`n[deploy] Archivage du backend ..."

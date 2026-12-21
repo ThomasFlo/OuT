@@ -212,7 +212,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = {
-                viewModel.saveNas(host, port.toIntOrNull() ?: 8080)
+                viewModel.saveNas(host, port.toIntOrNull() ?: 8098)
             }) { Text("Enregistrer") }
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = viewModel::testConnection) { Text("Tester") }

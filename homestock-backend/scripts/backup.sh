@@ -83,7 +83,7 @@ env_get() {
 
 PG_USER="$(env_get POSTGRES_USER homestock)"
 PG_DB="$(env_get POSTGRES_DB homestock)"
-API_PORT="$(env_get API_PORT 8080)"
+API_PORT="$(env_get API_PORT 8098)"
 API_URL="${API_URL:-http://localhost:$API_PORT}"
 
 mkdir -p "$BACKUP_ROOT" || die "impossible de créer $BACKUP_ROOT"

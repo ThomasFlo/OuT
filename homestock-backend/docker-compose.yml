@@ -165,7 +165,7 @@ services:
       LLM_DEADLINE_S: ${LLM_DEADLINE_S:-170}
       LLM_NUM_THREAD: ${LLM_NUM_THREAD:-}
     ports:
-      - "${API_PORT:-8080}:8000"
+      - "${API_PORT:-8098}:8000"
     volumes:
       - homestock-photos:/data/photos
       # Bind-mount the published Android APK (+ version.json) so a release

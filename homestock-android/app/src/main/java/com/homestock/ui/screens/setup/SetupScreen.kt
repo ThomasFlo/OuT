@@ -36,7 +36,7 @@ import com.homestock.ui.components.needsNotificationPermission
 @Composable
 fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
     var host by remember { mutableStateOf("192.168.1.3") }
-    var port by remember { mutableStateOf("8080") }
+    var port by remember { mutableStateOf("8098") }
     var user1 by remember { mutableStateOf("") }
     var user2 by remember { mutableStateOf("") }
     var currentUser by remember { mutableStateOf("") }
@@ -50,7 +50,7 @@ fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
     fun finishSetup() {
         viewModel.completeSetup(
             host = host,
-            port = port.toIntOrNull() ?: 8080,
+            port = port.toIntOrNull() ?: 8098,
             user1 = user1.ifBlank { "Utilisateur 1" },
             user2 = user2.ifBlank { "Utilisateur 2" },
             currentUser = currentUser.ifBlank { user1.ifBlank { "Utilisateur 1" } },
@@ -101,7 +101,7 @@ fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = {
-                viewModel.testConnection(host, port.toIntOrNull() ?: 8080)
+                viewModel.testConnection(host, port.toIntOrNull() ?: 8098)
             }) { Text("Tester la connexion") }
             Spacer(Modifier.width(12.dp))
             testResult?.let {
