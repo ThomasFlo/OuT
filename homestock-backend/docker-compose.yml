@@ -59,7 +59,12 @@ services:
     networks:
       - homestock-net
 
-  # Local LLM for wine enrichment.
+  # OPTIONAL local LLM for the "local" wine-analysis tier (discouraged: slow
+  # and unreliable on the NAS; the analyses normally go to 1min.ai, see
+  # ONEMIN_* below). Off by default: it only starts with the "local-llm"
+  # profile (`docker compose --profile local-llm up -d`, or
+  # COMPOSE_PROFILES=local-llm in .env). Its volume stays declared below so
+  # the downloaded model is kept either way.
   # Default model is Llama 3.2 3B Instruct: ~2 GB on disk, ~2.5 GB RAM during
   # inference (KV cache included), 3-5 s per call on CPU after warm-up.
   # Picked over Mistral 7B for the 8 GB-RAM-NAS use case: Mistral OOM-kills
@@ -74,6 +79,7 @@ services:
   # nproc-1 in .env. It must not exceed the core count or the container
   # will not start.
   homestock-ollama:
+    profiles: ["local-llm"]
     image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     container_name: homestock-ollama
     restart: always
@@ -127,8 +133,6 @@ services:
       # a background task fills the missing vectors once it is ready.
       homestock-embeddings:
         condition: service_started
-      homestock-ollama:
-        condition: service_started
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-homestock}:${POSTGRES_PASSWORD:-homestock}@homestock-db:5432/${POSTGRES_DB:-homestock}
       EMBEDDING_SERVICE_URL: http://homestock-embeddings:9000
@@ -140,8 +144,17 @@ services:
       # full-text + fuzzy), long for indexing objects.
       SEARCH_EMBEDDING_TIMEOUT_S: ${SEARCH_EMBEDDING_TIMEOUT_S:-3}
       EMBEDDING_TIMEOUT_S: ${EMBEDDING_TIMEOUT_S:-30}
-      # Local LLM used by the wine enrichment endpoint. Leave OLLAMA_BASE_URL
-      # blank to disable enrichment entirely (the endpoint will return 503).
+      # Wine analysis via 1min.ai (tiers standard / pro / extra chosen on the
+      # phone). The key lives only in the NAS .env (never committed); without
+      # it those tiers answer "Clé 1min.ai manquante". See .env.example.
+      ONEMIN_API_KEY: ${ONEMIN_API_KEY:-}
+      ONEMIN_MODEL_STANDARD: ${ONEMIN_MODEL_STANDARD:-sonar}
+      ONEMIN_MODEL_PRO: ${ONEMIN_MODEL_PRO:-sonar-pro}
+      ONEMIN_MODEL_EXTRA: ${ONEMIN_MODEL_EXTRA:-gpt-5.5}
+      ONEMIN_WEB_SEARCH: ${ONEMIN_WEB_SEARCH:-auto}
+      ONEMIN_TIMEOUT_S: ${ONEMIN_TIMEOUT_S:-120}
+      # Optional local LLM ("local" tier, needs the local-llm profile above).
+      # Leave OLLAMA_BASE_URL blank to disable that tier entirely.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://homestock-ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
       # Wine-enrichment LLM tuning (read by app/services/wine_enrichment.py):

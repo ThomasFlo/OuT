@@ -15,3 +15,14 @@ fun matchesAllTerms(haystack: String, query: String): Boolean {
     val terms = normalizeForSearch(query).split(" ").filter { it.isNotBlank() }
     return terms.isNotEmpty() && terms.all { hay.contains(it) }
 }
+
+/** 1728 → "1 728": French thousands grouping with a narrow no-break space (U+202F). */
+fun formatThousands(n: Int): String {
+    val digits = kotlin.math.abs(n.toLong()).toString()
+    val sb = StringBuilder()
+    for ((i, c) in digits.withIndex()) {
+        if (i > 0 && (digits.length - i) % 3 == 0) sb.append('\u202F')
+        sb.append(c)
+    }
+    return if (n < 0) "-$sb" else sb.toString()
+}

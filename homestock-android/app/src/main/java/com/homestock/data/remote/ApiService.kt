@@ -10,6 +10,7 @@ import com.homestock.data.remote.dto.ObjetRequest
 import com.homestock.data.remote.dto.ObjetSearchResultDto
 import com.homestock.data.remote.dto.PhotoUploadResponse
 import com.homestock.data.remote.dto.SearchRequest
+import com.homestock.data.remote.dto.WineEnrichInfoDto
 import com.homestock.data.remote.dto.WinePriorityDto
 import com.homestock.data.remote.dto.WineStats
 import com.homestock.data.remote.dto.ZoneDto
@@ -135,9 +136,13 @@ interface ApiService {
     @POST("vins/{id}/deboucher")
     suspend fun openBottle(@Path("id") id: Long): ObjetDto
 
-    // The enrichment NDJSON stream (POST vins/{id}/enrich/stream) is not
-    // declared here: it goes through a dedicated OkHttpClient without call
-    // timeout, see HomeStockRepository.enrichWineStream.
+    /** Analysis tiers (standard / pro / extra / local) with their estimated credits. */
+    @GET("vins/enrich/info")
+    suspend fun wineEnrichInfo(): WineEnrichInfoDto
+
+    // The enrichment NDJSON stream (POST vins/{id}/enrich/stream?tier=…) is
+    // not declared here: it goes through a dedicated OkHttpClient without
+    // call timeout, see HomeStockRepository.enrichWineStream.
 
     @GET("vins/priority")
     suspend fun winesPriority(): List<WinePriorityDto>

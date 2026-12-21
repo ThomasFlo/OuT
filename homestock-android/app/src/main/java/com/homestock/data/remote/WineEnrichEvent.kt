@@ -9,6 +9,10 @@ import com.homestock.data.remote.dto.ObjetDto
 /** Hilt qualifier name of the OkHttpClient dedicated to the enrichment stream. */
 const val ENRICH_STREAM_CLIENT = "enrichStreamClient"
 
+/** Analysis tiers accepted by /vins/{id}/enrich/stream?tier=… (see GET vins/enrich/info). */
+const val WINE_TIER_STANDARD = "standard"
+const val WINE_TIER_LOCAL = "local"
+
 /** Shown when the NDJSON stream stops before a terminal event. */
 const val ENRICH_STREAM_INTERRUPTED =
     "Connexion interrompue avant la fin de l'analyse. Réessaie."
@@ -30,26 +34,40 @@ sealed interface WineEnrichEvent {
 
     /**
      * Sent immediately by the server once the request is accepted, before
-     * the model has produced anything. Lets the UI swap "Analyse…" for
-     * "Le modèle réfléchit…" so the user knows the connection is live and
-     * we're waiting on Llama, not on the network.
+     * the analysis has produced anything. Lets the UI swap "Connexion…" for
+     * "Recherche d'informations sur ce vin…" so the user knows the
+     * connection is live.
      */
     data object Started : WineEnrichEvent
 
-    /** Partial sommelier summary, growing as the model emits more tokens. */
+    /**
+     * Sommelier summary: growing as tokens arrive (local tier), or sent
+     * once complete (1min.ai tiers).
+     */
     data class SummaryDelta(val text: String) : WineEnrichEvent
 
-    /** Tasting window, sent as soon as the model has produced it (years, or null). */
+    /**
+     * Tasting window (years, or null): an instant estimate first, possibly
+     * followed by the final years once the analysis is done.
+     */
     data class Window(
         val apogeeMin: Int?,
         val apogeeMax: Int?,
         val keepMax: Int?,
     ) : WineEnrichEvent
 
-    /** Terminal event with the persisted DTO ready to be displayed. */
-    data class Done(val objet: ObjetDto) : WineEnrichEvent
+    /**
+     * Terminal event with the persisted DTO ready to be displayed, the
+     * 1min.ai credits actually spent (null for the local tier or an older
+     * server) and the model's display name ("Perplexity Sonar").
+     */
+    data class Done(
+        val objet: ObjetDto,
+        val credits: Int? = null,
+        val modelLabel: String? = null,
+    ) : WineEnrichEvent
 
-    /** Terminal event when the server (or the LLM) failed. */
+    /** Terminal event when the server (or the analysis) failed. */
     data class Failed(val message: String) : WineEnrichEvent
 }
 
@@ -72,7 +90,11 @@ fun parseWineEnrichEvent(line: String, gson: Gson): WineEnrichEvent? {
                 gson.fromJson(root.getAsJsonObject("objet"), ObjetDto::class.java)
             }.getOrNull()
             if (dto != null) {
-                WineEnrichEvent.Done(dto)
+                WineEnrichEvent.Done(
+                    objet = dto,
+                    credits = root.intOrNull("credits"),
+                    modelLabel = root.stringOrNull("model_label")?.takeIf { it.isNotBlank() },
+                )
             } else {
                 // The server did persist the analysis; only its echo is unreadable.
                 WineEnrichEvent.Failed(

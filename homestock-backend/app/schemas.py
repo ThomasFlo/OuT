@@ -97,6 +97,7 @@ class VinEnrichment(BaseModel):
     pairings_possible: str | None = None
     enriched_at: datetime | None = None
     enrichment_source: str | None = None
+    enrichment_credits: int | None = None
 
 
 class VinOut(VinBase, VinEnrichment):
