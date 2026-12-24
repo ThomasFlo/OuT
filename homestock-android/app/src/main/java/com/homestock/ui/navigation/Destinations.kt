@@ -15,6 +15,15 @@ object Routes {
     const val SETUP = "setup"
     const val WINE = "wine"
     const val ADD_WINE = "wine/add"
+
+    /** Photo import of several bottles (review screen). */
+    const val WINE_IMPORT = "wine/import"
+
+    /** Registered pattern: source = "camera" | "gallery" (optional, opens it directly). */
+    const val WINE_IMPORT_PATTERN = "$WINE_IMPORT?source={source}"
+
+    /** Key in the wine list's SavedStateHandle: the import's result message. */
+    const val WINE_IMPORT_RESULT = "wine_import_result"
     const val ADD = "add"
 
     /**
@@ -56,6 +65,8 @@ object Routes {
         }
         return if (params.isEmpty()) ADD else "$ADD?${params.joinToString("&")}"
     }
+
+    fun wineImport(source: String) = "$WINE_IMPORT?source=${encodeArg(source)}"
 
     fun zoneDetail(zoneId: Long) = "zone/$zoneId"
     fun categoryDetail(cat: String) = "category/${encodeArg(cat)}"

@@ -21,11 +21,14 @@ import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.data.remote.dto.CategoryRequest
 import com.homestock.data.remote.dto.EmplacementRequest
+import com.homestock.data.remote.dto.EnrichBatchRequest
+import com.homestock.data.remote.dto.EnrichBatchResponseDto
 import com.homestock.data.remote.dto.ObjetDto
 import com.homestock.data.remote.dto.SearchRequest
 import com.homestock.data.remote.dto.VinDto
 import com.homestock.data.remote.dto.WineEnrichInfoDto
 import com.homestock.data.remote.dto.WinePriorityDto
+import com.homestock.data.remote.dto.WineScanResponseDto
 import com.homestock.data.remote.dto.WineStats
 import com.homestock.data.remote.dto.ZoneRequest
 import com.homestock.data.remote.parseWineEnrichEvent
@@ -160,6 +163,14 @@ class HomeStockRepository @Inject constructor(
     suspend fun getEmplacement(id: Long): EmplacementEntity? = emplacementDao.getById(id)
     suspend fun getZone(id: Long): ZoneEntity? = zoneDao.getById(id)
     suspend fun getObjet(localId: Long): ObjetEntity? = objetDao.getByLocalId(localId)
+
+    /** Local copy of a server objet (null if not cached or deleted on this phone). */
+    suspend fun getObjetByServerId(serverId: Long): ObjetEntity? =
+        objetDao.getByServerId(serverId)?.takeUnless { it.pendingDelete }
+
+    /** Site of the zone holding [emplacementId] (null = home or unknown). */
+    private suspend fun siteOfEmplacement(emplacementId: Long): String? =
+        emplacementDao.getById(emplacementId)?.let { zoneDao.getById(it.zoneId)?.site }
 
     // ----- Realtime control -----
     fun connectRealtime() = realtime.connect(host.baseWsUrl())
@@ -452,15 +463,44 @@ class HomeStockRepository @Inject constructor(
     }
 
     // ----- Zones / Emplacements (LAN, online operations + refresh) -----
-    suspend fun createZone(nom: String, icone: String, couleur: String) {
-        api.createZone(ZoneRequest(nom = nom, icone = icone, couleur = couleur))
-        refreshAll()
+
+    /**
+     * Creates a zone; [site] null/blank = home ("Chez nous"). Returns the new
+     * zone's id. The zone is in Room when this returns, even if the refresh
+     * that follows fails.
+     */
+    suspend fun createZone(
+        nom: String,
+        icone: String,
+        couleur: String,
+        site: String? = null,
+    ): Long {
+        val dto = api.createZone(
+            ZoneRequest(
+                nom = nom,
+                icone = icone,
+                couleur = couleur,
+                site = site?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        )
+        zoneDao.upsertAll(listOf(dto.toEntity()))
+        runCatching { refreshAll() }
+        return dto.id
     }
 
     suspend fun updateZone(zone: ZoneEntity) {
         api.updateZone(
             zone.id,
-            ZoneRequest(zone.nom, zone.icone, zone.couleur, zone.actif, zone.ordre),
+            ZoneRequest(
+                nom = zone.nom,
+                icone = zone.icone,
+                couleur = zone.couleur,
+                actif = zone.actif,
+                ordre = zone.ordre,
+                // "" (never null, which Gson would drop) so that a zone moved
+                // back home is cleared on the server.
+                site = zone.site?.trim().orEmpty(),
+            ),
         )
         refreshAll()
     }
@@ -564,6 +604,8 @@ class HomeStockRepository @Inject constructor(
                 score = dto.score,
                 emplacementPhotoUrl = dto.emplacement?.photoUrl
                     ?: emplacementDao.getById(dto.emplacementId)?.photoUrl,
+                // Older servers don't send zone_site: fall back to the cache.
+                zoneSite = dto.zoneSite ?: siteOfEmplacement(dto.emplacementId),
             )
         }
 
@@ -591,7 +633,7 @@ class HomeStockRepository @Inject constructor(
                 ).joinToString(" "),
             )
             val place = normalizeForSearch(
-                listOfNotNull(zone?.nom, emp?.nomEmplacement).joinToString(" "),
+                listOfNotNull(zone?.nom, emp?.nomEmplacement, zone?.site).joinToString(" "),
             )
             var score = 0.0
             for (t in terms) {
@@ -605,6 +647,7 @@ class HomeStockRepository @Inject constructor(
                 results += SearchResult(
                     o, zone?.nom, emp?.nomEmplacement, score / terms.size,
                     emplacementPhotoUrl = emp?.photoUrl,
+                    zoneSite = zone?.site,
                 )
             }
         }
@@ -720,6 +763,27 @@ class HomeStockRepository @Inject constructor(
     /** Wines we should drink soon, per the server's ranking. */
     suspend fun winesPriority(): List<WinePriorityDto> =
         runCatching { api.winesPriority() }.getOrDefault(emptyList())
+
+    /**
+     * Sends a photo of a shelf to the NAS, which reads the bottles with
+     * 1min.ai (POST /vins/scan, ~5 s). Nothing is created. Throws on any
+     * failure (map it with apiErrorMessage: the server's French detail).
+     */
+    suspend fun scanWines(jpeg: ByteArray): WineScanResponseDto {
+        val body = jpeg.toRequestBody("image/jpeg".toMediaType())
+        val part = MultipartBody.Part.createFormData("file", "cave.jpg", body)
+        return api.scanWines(part)
+    }
+
+    /**
+     * Asks the NAS to analyse [serverIds] one after the other in the
+     * background (POST /vins/enrich-batch, answers at once). Each fiche
+     * updates itself through the realtime sync. Throws on failure.
+     */
+    suspend fun enrichBatch(
+        serverIds: List<Long>,
+        tier: String = WINE_TIER_STANDARD,
+    ): EnrichBatchResponseDto = api.enrichBatch(EnrichBatchRequest(ids = serverIds, tier = tier))
 
     // ----- Photos -----
     suspend fun uploadPhoto(bytes: ByteArray, fileName: String = "photo.jpg"): String? =

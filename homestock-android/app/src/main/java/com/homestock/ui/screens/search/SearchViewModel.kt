@@ -7,6 +7,7 @@ import com.homestock.data.local.ZoneEntity
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.SearchResult
+import com.homestock.domain.model.Sites
 import com.homestock.voice.ParsedCommand
 import com.homestock.voice.TtsManager
 import com.homestock.voice.VoiceParser
@@ -182,19 +183,18 @@ class SearchViewModel @Inject constructor(
 
 /**
  * Builds the sentence read out for a confident match, e.g.
- * "Le tournevis cruciforme est rangé à l'atelier dans le meuble miroir."
+ * "Le tournevis cruciforme est rangé dans Atelier, dans Meuble miroir." or,
+ * for another house, "Château Bel-Air est rangé chez tes parents, dans Cave,
+ * dans Étagère 2." (see [Sites.locationSentence]).
  */
-private fun formatLocationSentence(result: SearchResult, query: String): String {
-    val nom = result.objet.nom
-    val zone = result.zoneNom?.takeIf { it.isNotBlank() }
-    val emp = result.emplacementNom?.takeIf { it.isNotBlank() }
-    return when {
-        zone != null && emp != null -> "$nom est rangé dans $zone, dans $emp."
-        zone != null -> "$nom est rangé dans $zone."
-        emp != null -> "$nom est rangé dans $emp."
-        else -> "J'ai trouvé $nom, mais son emplacement n'est pas renseigné."
-    }
-}
+@Suppress("UNUSED_PARAMETER")
+private fun formatLocationSentence(result: SearchResult, query: String): String =
+    Sites.locationSentence(
+        nom = result.objet.nom,
+        zoneNom = result.zoneNom,
+        emplacementNom = result.emplacementNom,
+        site = result.zoneSite,
+    )
 
 /**
  * Strip the same French question/article words the server-side search ranker

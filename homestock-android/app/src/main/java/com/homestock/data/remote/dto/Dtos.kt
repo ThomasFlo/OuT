@@ -30,6 +30,8 @@ data class ZoneDto(
     val actif: Boolean = true,
     val ordre: Int = 0,
     @SerializedName("nb_objets") val nbObjets: Int = 0,
+    /** Place of the zone: null = home ("Chez nous"), else e.g. "Chez mes parents". */
+    val site: String? = null,
 )
 
 data class ZoneRequest(
@@ -38,6 +40,11 @@ data class ZoneRequest(
     val couleur: String = "#4A90D9",
     val actif: Boolean = true,
     val ordre: Int = 0,
+    /**
+     * Gson drops nulls, and the server leaves an absent field unchanged: send
+     * "" (not null) to move a zone back home. null = don't touch (create: home).
+     */
+    val site: String? = null,
 )
 
 data class EmplacementDto(
@@ -111,6 +118,58 @@ data class WinePriorityDto(
     @SerializedName("photo_url") val photoUrl: String? = null,
     val urgency: String,
     val reason: String,
+    /** Site of the bottle's zone (null = home); older servers omit it. */
+    @SerializedName("zone_site") val zoneSite: String? = null,
+)
+
+/**
+ * POST /vins/scan: the bottles read on a photo of a shelf. Nothing is created
+ * server-side; [photoUrl] ("/photos/…jpg") is the saved photo, reused as the
+ * new bottles' photo.
+ */
+data class WineScanResponseDto(
+    @SerializedName("photo_url") val photoUrl: String? = null,
+    val credits: Int? = null,
+    val model: String? = null,
+    @SerializedName("model_label") val modelLabel: String? = null,
+    val bouteilles: List<ScannedBottleDto>? = null,
+)
+
+/** One bottle read by the vision model (every field may be null). */
+data class ScannedBottleDto(
+    val nom: String? = null,
+    val domaine: String? = null,
+    val appellation: String? = null,
+    val classement: String? = null,
+    val millesime: Int? = null,
+    /** Rouge | Blanc | Rosé | Champagne | Autre. */
+    val type: String? = null,
+    /** Price sticker as read, formatted "21,90 €". */
+    @SerializedName("prix_etiquette") val prixEtiquette: String? = null,
+    @SerializedName("prix_achat") val prixAchat: Double? = null,
+    /** haute | moyenne | faible. */
+    val confiance: String? = null,
+    /** Identical bottles on the photo, merged. */
+    val quantite: Int? = null,
+    /** Server id of the same wine already in the cellar, if any. */
+    @SerializedName("existing_objet_id") val existingObjetId: Long? = null,
+)
+
+/** POST /vins/enrich-batch body. */
+data class EnrichBatchRequest(
+    val ids: List<Long>,
+    val tier: String = "standard",
+)
+
+/** POST /vins/enrich-batch answer (202): the analyses run in the background. */
+data class EnrichBatchResponseDto(
+    val status: String? = null,
+    val tier: String? = null,
+    val queued: Int? = null,
+    val ids: List<Long>? = null,
+    val skipped: List<Long>? = null,
+    @SerializedName("estimated_credits_per_wine") val estimatedCreditsPerWine: Int? = null,
+    @SerializedName("estimated_credits") val estimatedCredits: Int? = null,
 )
 
 data class ObjetDto(
@@ -147,6 +206,8 @@ data class ObjetSearchResultDto(
     val vin: VinDto? = null,
     val score: Double = 0.0,
     @SerializedName("zone_nom") val zoneNom: String? = null,
+    /** Site of the zone (null = home); older servers omit it. */
+    @SerializedName("zone_site") val zoneSite: String? = null,
 )
 
 data class ObjetRequest(

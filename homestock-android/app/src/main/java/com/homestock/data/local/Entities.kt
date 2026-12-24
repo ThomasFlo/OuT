@@ -13,6 +13,12 @@ data class ZoneEntity(
     val actif: Boolean = true,
     val ordre: Int = 0,
     val nbObjets: Int = 0,
+    /**
+     * Place / house of the zone: null = home ("Chez nous"), otherwise e.g.
+     * "Chez mes parents". Added in database version 2 (nullable TEXT, no
+     * default): see HomeStockDatabase.MIGRATION_1_2.
+     */
+    val site: String? = null,
 )
 
 @Entity(

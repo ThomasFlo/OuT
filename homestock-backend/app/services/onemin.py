@@ -14,6 +14,8 @@ Env vars (read at call time, so a redeploy with a new .env is enough):
   Perplexity Sonar, web-grounded, ~1 750 credits per analysis);
 * ``ONEMIN_MODEL_PRO``      — "pro" tier (default ``sonar-pro``, ~15 000);
 * ``ONEMIN_MODEL_EXTRA``    — "extra" tier (default ``gpt-5.5`` + web search);
+* ``ONEMIN_MODEL_VISION``   — photo scan of a shelf, POST /vins/scan (default
+  ``gemini-3-flash-preview``, see wine_scan.py);
 * ``ONEMIN_WEB_SEARCH``     — ``auto`` (default: off for ``sonar*`` models,
   which already search the web themselves, on for the others), ``true`` or
   ``false`` (all tiers);

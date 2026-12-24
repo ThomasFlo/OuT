@@ -279,6 +279,8 @@ fun ObjetResultCard(
     emplacementPhotoUrl: String? = null,
     score: Double? = null,
     showScore: Boolean = false,
+    /** Site of the zone when it isn't home ("Chez mes parents"); shown as a badge. */
+    zoneSite: String? = null,
     onClick: () -> Unit,
 ) {
     val thumbnail = emplacementPhotoUrl?.takeIf { it.isNotBlank() } ?: photoUrl
@@ -301,6 +303,10 @@ fun ObjetResultCard(
             PhotoThumbnail(thumbnail, size = 64, enlargeable = false)
             if (!thumbnail.isNullOrBlank()) Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
+                // Another house first: "where" starts with "at my parents'".
+                if (!zoneSite.isNullOrBlank()) {
+                    SiteBadge(zoneSite, Modifier.padding(bottom = 4.dp))
+                }
                 // Location, prominent.
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(

@@ -187,5 +187,6 @@ def search(req: schemas.SearchRequest, db: Session = Depends(get_db)):
         if obj.emplacement and obj.emplacement.zone_id:
             zone = db.get(models.Zone, obj.emplacement.zone_id)
             result.zone_nom = zone.nom if zone else None
+            result.zone_site = zone.site if zone else None
         results.append(result)
     return results

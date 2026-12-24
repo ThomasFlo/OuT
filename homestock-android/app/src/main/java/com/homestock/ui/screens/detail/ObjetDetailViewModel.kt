@@ -37,6 +37,8 @@ data class ObjetDetailState(
     val zoneNom: String? = null,
     val zoneIcone: String? = null,
     val zoneCouleur: String? = null,
+    /** Site of the zone when not home ("Chez mes parents"), null at home. */
+    val zoneSite: String? = null,
     val emplacementNom: String? = null,
     val emplacementPhotoUrl: String? = null,
     val emplacementDescription: String? = null,
@@ -110,6 +112,7 @@ class ObjetDetailViewModel @Inject constructor(
                         zoneNom = zone?.nom,
                         zoneIcone = zone?.icone,
                         zoneCouleur = zone?.couleur,
+                        zoneSite = zone?.site?.takeIf { it.isNotBlank() },
                         emplacementNom = emp?.nomEmplacement,
                         emplacementPhotoUrl = emp?.photoUrl,
                         emplacementDescription = emp?.description,

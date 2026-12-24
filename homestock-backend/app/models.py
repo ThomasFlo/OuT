@@ -37,6 +37,11 @@ class Zone(Base):
     couleur: Mapped[str] = mapped_column(String(16), default="#4A90D9")
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
     ordre: Mapped[int] = mapped_column(Integer, default=0)
+    # The place / house the zone is in: NULL = home ("Chez nous"), otherwise
+    # a free label such as "Chez mes parents" (bottles kept in another
+    # cellar). Added later: ALTER TABLE ... ADD COLUMN IF NOT EXISTS in
+    # app/main.py.
+    site: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     # ON DELETE RESTRICT (see Emplacement.zone_id): deleting a zone that still
     # holds emplacements must fail instead of silently wiping them.

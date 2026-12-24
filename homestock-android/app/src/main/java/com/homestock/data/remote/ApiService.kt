@@ -3,6 +3,8 @@ package com.homestock.data.remote
 import com.homestock.data.remote.dto.AppVersionDto
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.data.remote.dto.CategoryRequest
+import com.homestock.data.remote.dto.EnrichBatchRequest
+import com.homestock.data.remote.dto.EnrichBatchResponseDto
 import com.homestock.data.remote.dto.EmplacementDto
 import com.homestock.data.remote.dto.EmplacementRequest
 import com.homestock.data.remote.dto.ObjetDto
@@ -12,6 +14,7 @@ import com.homestock.data.remote.dto.PhotoUploadResponse
 import com.homestock.data.remote.dto.SearchRequest
 import com.homestock.data.remote.dto.WineEnrichInfoDto
 import com.homestock.data.remote.dto.WinePriorityDto
+import com.homestock.data.remote.dto.WineScanResponseDto
 import com.homestock.data.remote.dto.WineStats
 import com.homestock.data.remote.dto.ZoneDto
 import com.homestock.data.remote.dto.ZoneRequest
@@ -146,6 +149,15 @@ interface ApiService {
 
     @GET("vins/priority")
     suspend fun winesPriority(): List<WinePriorityDto>
+
+    /** Reads the bottles on a photo of a shelf (multipart part "file", JPEG). */
+    @Multipart
+    @POST("vins/scan")
+    suspend fun scanWines(@Part file: MultipartBody.Part): WineScanResponseDto
+
+    /** Queues background analyses of several wines; answers 202 at once. */
+    @POST("vins/enrich-batch")
+    suspend fun enrichBatch(@Body body: EnrichBatchRequest): EnrichBatchResponseDto
 
     // Photos
     @Multipart

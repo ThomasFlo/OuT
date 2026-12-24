@@ -9,6 +9,8 @@ data class SearchResult(
     val emplacementNom: String?,
     val score: Double,
     val emplacementPhotoUrl: String? = null,
+    /** Site of the zone (null = home, "Chez nous"), e.g. "Chez mes parents". */
+    val zoneSite: String? = null,
 )
 
 object Categories {

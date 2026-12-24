@@ -151,6 +151,8 @@ services:
       ONEMIN_MODEL_STANDARD: ${ONEMIN_MODEL_STANDARD:-sonar}
       ONEMIN_MODEL_PRO: ${ONEMIN_MODEL_PRO:-sonar-pro}
       ONEMIN_MODEL_EXTRA: ${ONEMIN_MODEL_EXTRA:-gpt-5.5}
+      # Vision model of the "import from a photo" scan (POST /vins/scan).
+      ONEMIN_MODEL_VISION: ${ONEMIN_MODEL_VISION:-gemini-3-flash-preview}
       ONEMIN_WEB_SEARCH: ${ONEMIN_WEB_SEARCH:-auto}
       ONEMIN_TIMEOUT_S: ${ONEMIN_TIMEOUT_S:-120}
       # Optional local LLM ("local" tier, needs the local-llm profile above).

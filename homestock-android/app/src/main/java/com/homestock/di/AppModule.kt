@@ -113,6 +113,8 @@ object AppModule {
         // Migration must fail loudly in development rather than silently
         // wipe objets created offline that the NAS has never seen.
         Room.databaseBuilder(context, HomeStockDatabase::class.java, "homestock.db")
+            // Explicit, additive migrations only (v1 → v2: zones.site).
+            .addMigrations(*HomeStockDatabase.MIGRATIONS)
             .build()
 
     @Provides

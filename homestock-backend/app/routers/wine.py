@@ -1,10 +1,12 @@
-"""Cave à vins endpoints: listing, stats, enrichment and 'open a bottle'."""
+"""Cave à vins endpoints: listing, stats, enrichment (single and batch),
+photo scan of a shelf and 'open a bottle'."""
+import asyncio
 import json
 import logging
 from contextlib import aclosing
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas
 from ..database import SessionLocal, get_db
-from ..services import onemin
+from ..services import onemin, wine_scan
 from ..services.websocket import broadcast_sync
 from ..services.wine_enrichment import (
     DEFAULT_TIER,
@@ -26,8 +28,10 @@ from ..services.wine_enrichment import (
     enrich_wine_stream,
     normalize_tier,
     ollama_available,
+    ollama_base_url,
     MODEL as ENRICHMENT_MODEL,
 )
+from .photos import UNSUPPORTED_MESSAGE, photo_extension, save_photo_bytes
 
 log = logging.getLogger("homestock.wine")
 
@@ -331,6 +335,216 @@ async def enrich_vin_stream(objet_id: int, tier: str | None = None,
     )
 
 
+# ---------------------------------------------------------------------------
+# Batch enrichment: POST /vins/enrich-batch
+# ---------------------------------------------------------------------------
+
+MAX_BATCH = 50
+# Strong references to the running batches (asyncio keeps only weak ones) and
+# the wines queued or being analysed by one, so a second batch skips them.
+_batch_tasks: set[asyncio.Task] = set()
+_batch_pending: set[int] = set()
+
+
+async def _estimate_per_wine(tier: str) -> int:
+    """Estimated 1min.ai credits of one analysis with ``tier`` (0 for local):
+    average of the last real runs of that model, else the benchmark."""
+    if tier not in ONEMIN_TIERS:
+        return 0
+    model = onemin.tier_model(tier)
+    averages = await run_in_threadpool(_recent_credit_averages, {model})
+    avg = averages.get(model)
+    estimate = avg if avg is not None else onemin.static_estimate(
+        model, onemin.web_search_enabled(model))
+    return onemin.round_credits(estimate)
+
+
+def _existing_wine_ids(ids: list[int]) -> set[int]:
+    with SessionLocal() as s:
+        rows = s.query(models.Vin.objet_id).filter(models.Vin.objet_id.in_(ids)).all()
+    return {r[0] for r in rows}
+
+
+def _wine_args_or_none(objet_id: int) -> dict | None:
+    with SessionLocal() as s:
+        try:
+            return _load_wine_args(s, objet_id)
+        except HTTPException:
+            return None
+
+
+async def _run_enrich_batch(ids: list[int], tier: str) -> None:
+    """Analyse the wines one after the other with the regular pipeline,
+    persisting and broadcasting each result as soon as it is known. A
+    failure on one wine is logged and the batch goes on; a missing key /
+    disabled tier stops it."""
+    done = failed = spent = 0
+    try:
+        for objet_id in ids:
+            try:
+                args = await run_in_threadpool(_wine_args_or_none, objet_id)
+                if args is None:
+                    continue  # deleted meanwhile
+                result = await enrich_wine(**args, tier=tier)
+                payload = await run_in_threadpool(_persist_enrichment, objet_id, result)
+                if payload is not None:
+                    broadcast_sync("objet", "updated", objet_id)
+                    done += 1
+                    spent += result.credits or 0
+            except EnrichmentDisabled as exc:
+                log.warning("Batch enrichment stopped: %s", exc)
+                break
+            except EnrichmentError as exc:
+                failed += 1
+                log.warning("Batch enrichment of objet %d failed: %s", objet_id, exc)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 — one bad wine must not stop the batch
+                failed += 1
+                log.exception("Batch enrichment of objet %d crashed", objet_id)
+            finally:
+                _batch_pending.discard(objet_id)
+    finally:
+        _batch_pending.difference_update(ids)
+        log.info("Batch enrichment (%s): %d done, %d failed, %d credits",
+                 tier, done, failed, spent)
+
+
+@router.post("/enrich-batch", status_code=202)
+async def enrich_batch(payload: schemas.EnrichBatchRequest):
+    """Analyse several wines in the background (e.g. right after a photo
+    import). Body ``{"ids": [objet ids], "tier": "standard"}`` (tier
+    optional, same values as /{id}/enrich). Answers 202 at once:
+
+      {"status": "accepted", "tier": "standard", "queued": 4,
+       "ids": [12, 13, 14, 15], "skipped": [99],
+       "estimated_credits_per_wine": 1800, "estimated_credits": 7200}
+
+    ``skipped``: unknown / non-wine ids and wines already queued by another
+    batch. The wines are analysed sequentially (the 1min.ai gate keeps a slot
+    free for interactive analyses); each result is saved like /{id}/enrich
+    and announced with a sync event (entity "objet", action "updated").
+    400 for an unknown tier or an empty list, 503 when the tier is not
+    configured (missing 1min.ai key, local tier disabled).
+    """
+    tier = _parse_tier(payload.tier)
+    if tier in ONEMIN_TIERS and not onemin.is_configured():
+        raise HTTPException(503, onemin.MISSING_KEY_MESSAGE)
+    if tier not in ONEMIN_TIERS and not ollama_base_url():
+        raise HTTPException(
+            503, "Analyse locale désactivée : OLLAMA_BASE_URL n'est pas configuré sur le serveur.")
+    ids = list(dict.fromkeys(i for i in payload.ids if isinstance(i, int) and i > 0))
+    if not ids:
+        raise HTTPException(400, "Aucun vin à analyser.")
+    if len(ids) > MAX_BATCH:
+        raise HTTPException(400, f"Trop de vins d'un coup ({len(ids)}) : {MAX_BATCH} au maximum.")
+    found = await run_in_threadpool(_existing_wine_ids, ids)
+    queued = [i for i in ids if i in found and i not in _batch_pending]
+    skipped = [i for i in ids if i not in queued]
+    per_wine = await _estimate_per_wine(tier)
+    if queued:
+        _batch_pending.update(queued)
+        task = asyncio.create_task(_run_enrich_batch(queued, tier))
+        _batch_tasks.add(task)
+        task.add_done_callback(_batch_tasks.discard)
+    return {
+        "status": "accepted",
+        "tier": tier,
+        "queued": len(queued),
+        "ids": queued,
+        "skipped": skipped,
+        "estimated_credits_per_wine": per_wine,
+        "estimated_credits": per_wine * len(queued),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Photo scan: POST /vins/scan
+# ---------------------------------------------------------------------------
+
+async def _read_limited(file: UploadFile, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > limit:
+            raise HTTPException(
+                413, f"Photo trop lourde ({limit // (1024 * 1024)} Mo maximum). "
+                     "Reprends-la ou choisis une image plus légère.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _cellar_wines() -> list[wine_scan.CellarWine]:
+    """Every wine of the cellar (plain values), for the duplicate match."""
+    with SessionLocal() as s:
+        rows = (
+            s.query(models.Objet.id, models.Objet.nom, models.Vin.domaine,
+                    models.Vin.appellation, models.Vin.millesime)
+            .join(models.Vin, models.Vin.objet_id == models.Objet.id)
+            .order_by(models.Objet.id)
+            .all()
+        )
+    return [wine_scan.CellarWine(*row) for row in rows]
+
+
+@router.post("/scan", response_model=schemas.WineScanOut)
+async def scan_wines(file: UploadFile = File(...)):
+    """Read every bottle on a photo of a shelf (multipart field ``file``,
+    JPEG/PNG/WebP, 15 MB max — the app sends a ~2048 px JPEG).
+
+    The vision model (ONEMIN_MODEL_VISION, default gemini-3-flash-preview)
+    reads the labels and the price stickers; handwritten notes are ignored.
+    The photo is then kept in PHOTOS_DIR (like POST /photos) so the app can
+    use it as the new bottles' photo. Nothing is created: the app shows the
+    bottles for review and saves them itself.
+
+      {"photo_url": "/photos/<hex>.jpg", "credits": 7031,
+       "model": "gemini-3-flash-preview", "model_label": "Gemini 3 Flash",
+       "bouteilles": [{"nom", "domaine", "appellation", "classement",
+                       "millesime", "type" (Rouge|Blanc|Rosé|Champagne|Autre),
+                       "prix_etiquette" ("21,90 €"), "prix_achat" (21.9),
+                       "confiance" (haute|moyenne|faible), "quantite",
+                       "existing_objet_id" (wine already in the cellar or null)}]}
+
+    400 bad format, 413 too large, 503 missing 1min.ai key, 502 1min.ai
+    error, 422 no bottle recognised (French ``detail`` each time).
+    """
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    ext = photo_extension(content_type)
+    if ext is None:
+        raise HTTPException(400, UNSUPPORTED_MESSAGE)
+    content = await _read_limited(file, wine_scan.MAX_IMAGE_BYTES)
+    if not content:
+        raise HTTPException(400, "Photo vide : reprends-la.")
+    try:
+        result = await wine_scan.scan_image(content, content_type, filename=f"cave{ext}")
+    except EnrichmentDisabled as exc:
+        raise HTTPException(503, str(exc))
+    except wine_scan.ScanError as exc:
+        raise HTTPException(422, str(exc))
+    except EnrichmentError as exc:
+        raise HTTPException(502, str(exc))
+
+    # Kept only once something was recognised (no orphan files on failures).
+    photo_url = await run_in_threadpool(save_photo_bytes, content, content_type)
+    try:
+        cellar = await run_in_threadpool(_cellar_wines)
+        wine_scan.attach_matches(result.bottles, cellar)
+    except Exception:  # noqa: BLE001 — the match is a convenience only
+        log.exception("Could not match the scanned bottles with the cellar")
+    return {
+        "photo_url": photo_url,
+        "credits": result.credits,
+        "model": result.model,
+        "model_label": result.model_label,
+        "bouteilles": result.bottles,
+    }
+
+
 @router.get("/priority", response_model=list[schemas.WinePriorityItem])
 def wines_priority(db: Session = Depends(get_db)):
     """Wines we should drink soon, ranked by urgency.
@@ -358,7 +572,10 @@ def wines_priority(db: Session = Depends(get_db)):
     candidates = (
         db.query(models.Objet)
         .join(models.Vin, models.Vin.objet_id == models.Objet.id)
-        .options(joinedload(models.Objet.vin), joinedload(models.Objet.emplacement))
+        .options(
+            joinedload(models.Objet.vin),
+            joinedload(models.Objet.emplacement).joinedload(models.Emplacement.zone),
+        )
         .filter(
             (models.Vin.nombre_bouteilles.is_(None))
             | (models.Vin.nombre_bouteilles > 0)
@@ -425,6 +642,8 @@ def wines_priority(db: Session = Depends(get_db)):
                 photo_url=obj.photo_url,
                 urgency=urgency,
                 reason=reason,
+                zone_site=(obj.emplacement.zone.site
+                           if obj.emplacement and obj.emplacement.zone else None),
             )
         )
 

@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,37 +42,59 @@ fun GalleryPickerButton(
     text: String = "Galerie",
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    maxDim: Int = 800,
 ) {
+    val pick = rememberGalleryPicker(onBytes = onBytes, maxDim = maxDim)
+
+    OutlinedButton(
+        modifier = modifier,
+        enabled = enabled,
+        onClick = pick,
+    ) {
+        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text)
+    }
+}
+
+/**
+ * Opens the system Photo Picker when the returned lambda is called and hands
+ * the picked image to [onBytes] as a JPEG (longest side ≤ [maxDim], EXIF
+ * rotation applied, decoded on Dispatchers.IO). [onCancel] runs when the user
+ * closes the picker without choosing anything.
+ */
+@Composable
+fun rememberGalleryPicker(
+    onBytes: (ByteArray) -> Unit,
+    maxDim: Int = 800,
+    onCancel: () -> Unit = {},
+): () -> Unit {
     val context = LocalContext.current
     var pendingUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val currentOnBytes by rememberUpdatedState(onBytes)
+    val currentOnCancel by rememberUpdatedState(onCancel)
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
-    ) { uri -> if (uri != null) pendingUri = uri }
+    ) { uri -> if (uri != null) pendingUri = uri else currentOnCancel() }
 
     LaunchedEffect(pendingUri) {
         val uri = pendingUri ?: return@LaunchedEffect
-        val bytes = withContext(Dispatchers.IO) { compressImageUri(context, uri) }
+        val bytes = withContext(Dispatchers.IO) { compressImageUri(context, uri, maxDim) }
         pendingUri = null
         if (bytes != null) {
-            onBytes(bytes)
+            currentOnBytes(bytes)
         } else {
             Toast.makeText(context, "Impossible de lire cette image", Toast.LENGTH_SHORT).show()
         }
     }
 
-    OutlinedButton(
-        modifier = modifier,
-        enabled = enabled,
-        onClick = {
+    return remember(launcher) {
+        {
             launcher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
             )
-        },
-    ) {
-        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(text)
+        }
     }
 }
 

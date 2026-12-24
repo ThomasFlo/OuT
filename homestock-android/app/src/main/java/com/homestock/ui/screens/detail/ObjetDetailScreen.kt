@@ -64,6 +64,7 @@ import com.homestock.data.remote.WINE_TIER_STANDARD
 import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.domain.model.Categories
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.StaticChip
 import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneIcons
@@ -152,6 +153,7 @@ fun ObjetDetailScreen(
                 zoneNom = state.zoneNom,
                 zoneIcone = state.zoneIcone,
                 zoneCouleur = state.zoneCouleur,
+                zoneSite = state.zoneSite,
                 emplacementNom = state.emplacementNom,
                 emplacementDescription = state.emplacementDescription,
                 emplacementPhotoUrl = viewModel.photoUrl(state.emplacementPhotoUrl),
@@ -264,6 +266,7 @@ private fun LocationHero(
     zoneNom: String?,
     zoneIcone: String?,
     zoneCouleur: String?,
+    zoneSite: String?,
     emplacementNom: String?,
     emplacementDescription: String?,
     emplacementPhotoUrl: String?,
@@ -325,6 +328,10 @@ private fun LocationHero(
                     .fillMaxWidth()
                     .padding(16.dp),
             ) {
+                // Stored in another house: say it first ("Chez mes parents").
+                if (!zoneSite.isNullOrBlank()) {
+                    SiteBadge(zoneSite, Modifier.padding(bottom = 6.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier

@@ -69,7 +69,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.data.local.ZoneEntity
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.CategoryDto
+import com.homestock.domain.model.Sites
 import com.homestock.ui.components.ReorderableColumn
+import com.homestock.ui.components.SitePicker
 import com.homestock.ui.components.ZONE_COLORS
 import com.homestock.ui.components.ZoneIcons
 import com.homestock.ui.components.needsNotificationPermission
@@ -131,6 +133,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
     var host by remember(current.nasHost) { mutableStateOf(current.nasHost) }
     var port by remember(current.nasPort) { mutableStateOf(current.nasPort.toString()) }
     var newZone by remember { mutableStateOf("") }
+    var newZoneSite by remember { mutableStateOf<String?>(null) }
     var editingZone by remember { mutableStateOf<ZoneEntity?>(null) }
     var confirmDeleteZone by remember { mutableStateOf<ZoneEntity?>(null) }
     var newCategory by remember { mutableStateOf("") }
@@ -289,8 +292,23 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
             )
             Spacer(Modifier.width(8.dp))
             Button(
-                onClick = { if (newZone.isNotBlank()) { viewModel.addZone(newZone); newZone = "" } },
+                onClick = {
+                    if (newZone.isNotBlank()) {
+                        viewModel.addZone(newZone, newZoneSite)
+                        newZone = ""
+                        newZoneSite = null
+                    }
+                },
             ) { Text("Ajouter") }
+        }
+        // Where the new zone is (home by default): only once a name is typed,
+        // so the common case stays a single field.
+        if (newZone.isNotBlank()) {
+            SitePicker(
+                site = newZoneSite,
+                knownSites = Sites.others(zones.map { it.site }),
+                onSiteChange = { newZoneSite = it },
+            )
         }
         Text(
             "Touchez une zone pour la renommer ou la supprimer. " +
@@ -316,12 +334,20 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = dragHandle.padding(end = 8.dp),
                 )
-                Text(
-                    zone.nom,
-                    Modifier.weight(1f),
-                    color = if (zone.actif) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        zone.nom,
+                        color = if (zone.actif) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Sites.normalize(zone.site)?.let { site ->
+                        Text(
+                            site,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                }
                 Text("${zone.nbObjets}")
                 Spacer(Modifier.width(8.dp))
                 IconButton(onClick = { editingZone = zone }) {
@@ -421,6 +447,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         var editedName by remember(zone.id) { mutableStateOf(zone.nom) }
         var editedIcon by remember(zone.id) { mutableStateOf(zone.icone) }
         var editedColor by remember(zone.id) { mutableStateOf(zone.couleur) }
+        var editedSite by remember(zone.id) { mutableStateOf(zone.site) }
         AlertDialog(
             onDismissRequest = { editingZone = null },
             title = { Text("Zone : ${zone.nom}") },
@@ -434,6 +461,11 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                         onValueChange = { editedName = it },
                         label = { Text("Nom de la zone") },
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    SitePicker(
+                        site = editedSite,
+                        knownSites = Sites.others(zones.map { it.site }),
+                        onSiteChange = { editedSite = it },
                     )
                     ZoneAppearancePicker(
                         selectedIcon = editedIcon,
@@ -451,7 +483,9 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.updateZoneDetails(zone, editedName, editedIcon, editedColor)
+                        viewModel.updateZoneDetails(
+                            zone, editedName, editedIcon, editedColor, editedSite,
+                        )
                         editingZone = null
                     },
                 ) { Text("Enregistrer") }

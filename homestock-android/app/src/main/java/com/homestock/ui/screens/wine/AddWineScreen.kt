@@ -51,11 +51,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import com.homestock.domain.model.Sites
 import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.CameraCapture
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.CreateZoneDialog
 import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.PhotoThumbnail
+import com.homestock.ui.components.ZoneSiteDropdown
 import com.homestock.ui.components.showWithSettingsAction
 import kotlinx.coroutines.launch
 
@@ -77,12 +80,14 @@ fun AddWineScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val zones by viewModel.zones.collectAsStateWithLifecycle()
+    val knownSites by viewModel.knownSites.collectAsStateWithLifecycle()
     val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var capturingPhoto by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var showCreateZone by remember { mutableStateOf(false) }
     val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
         if (!granted) {
             // Reset so the "Caméra" button works again on the next tap.
@@ -225,11 +230,16 @@ fun AddWineScreen(
             )
 
             Text("Emplacement", fontWeight = FontWeight.SemiBold)
-            ZoneDropdown(
+            // Grouped by site: "Chez nous" first, then e.g. "Chez mes parents".
+            ZoneSiteDropdown(
                 zones = zones,
                 selectedId = state.zoneId,
                 onSelect = viewModel::selectZone,
+                onCreateZone = { showCreateZone = true },
             )
+            TextButton(onClick = { showCreateZone = true }) {
+                Text("+ Nouvelle zone (ex. cave des parents)")
+            }
             if (state.zoneId != null && emplacements.isNotEmpty()) {
                 EmplacementDropdown(
                     items = emplacements.map { it.id to it.nomEmplacement },
@@ -288,6 +298,21 @@ fun AddWineScreen(
         }
     }
 
+    if (showCreateZone) {
+        // From the wine form, a new zone is most often the parents' cellar:
+        // pre-filled, one tap on "Créer" (everything stays editable).
+        CreateZoneDialog(
+            knownSites = knownSites,
+            initialName = if (knownSites.isEmpty()) "Cave des parents" else "",
+            initialSite = knownSites.firstOrNull() ?: Sites.PARENTS_SUGGESTION,
+            busy = state.creatingZone,
+            onConfirm = { nom, site ->
+                viewModel.createZone(nom, site) { showCreateZone = false }
+            },
+            onDismiss = { showCreateZone = false },
+        )
+    }
+
     if (showDiscardConfirm) {
         ConfirmDialog(
             title = "Abandonner la saisie ?",
@@ -306,42 +331,7 @@ fun AddWineScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ZoneDropdown(
-    zones: List<com.homestock.data.local.ZoneEntity>,
-    selectedId: Long?,
-    onSelect: (Long) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val current = zones.firstOrNull { it.id == selectedId }
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = !expanded },
-    ) {
-        OutlinedTextField(
-            value = current?.nom ?: "Choisir une zone",
-            onValueChange = {},
-            readOnly = true,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.menuAnchor().fillMaxWidth(),
-            label = { Text("Zone") },
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            zones.forEach { zone ->
-                DropdownMenuItem(
-                    text = { Text(zone.nom) },
-                    onClick = { onSelect(zone.id); expanded = false },
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EmplacementDropdown(
+internal fun EmplacementDropdown(
     items: List<Pair<Long, String>>,
     selectedId: Long?,
     onSelect: (Long?) -> Unit,

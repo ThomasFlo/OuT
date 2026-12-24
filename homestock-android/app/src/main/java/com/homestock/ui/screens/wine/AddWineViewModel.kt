@@ -11,6 +11,7 @@ import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.ObjetNotSyncedException
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.Categories
+import com.homestock.domain.model.Sites
 import com.homestock.ui.components.relativePhotoPath
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,6 +50,8 @@ data class AddWineState(
     val notes: String = "",
     val saving: Boolean = false,
     val uploading: Boolean = false,
+    /** A zone is being created from the "Nouvelle zone…" dialog. */
+    val creatingZone: Boolean = false,
     val error: String? = null,
 )
 
@@ -67,6 +70,11 @@ class AddWineViewModel @Inject constructor(
     // surface in the picker for new content.
     val zones: StateFlow<List<ZoneEntity>> = repository.observeZones()
         .map { it.filter(ZoneEntity::actif) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Sites other than home already used by a zone (for the "Lieu" chips). */
+    val knownSites: StateFlow<List<String>> = repository.observeZones()
+        .map { zones -> Sites.others(zones.map { it.site }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val selectedZone = MutableStateFlow<Long?>(null)
@@ -96,7 +104,8 @@ class AddWineViewModel @Inject constructor(
     }
 
     fun hasUnsavedChanges(): Boolean {
-        fun AddWineState.comparable() = copy(saving = false, uploading = false, error = null)
+        fun AddWineState.comparable() =
+            copy(saving = false, uploading = false, creatingZone = false, error = null)
         return _state.value.comparable() != baseline.comparable()
     }
 
@@ -109,6 +118,33 @@ class AddWineViewModel @Inject constructor(
 
     fun selectEmplacement(empId: Long?) {
         _state.update { it.copy(emplacementId = empId) }
+    }
+
+    /**
+     * Creates a zone (e.g. "Cave des parents" at "Chez mes parents") and
+     * selects it; needs the NAS. [onCreated] closes the dialog.
+     */
+    fun createZone(nom: String, site: String?, onCreated: () -> Unit) {
+        if (nom.isBlank() || _state.value.creatingZone) return
+        _state.update { it.copy(creatingZone = true, error = null) }
+        viewModelScope.launch {
+            runCatching {
+                repository.createZone(nom.trim(), "cellar", "#8E24AA", Sites.normalize(site))
+            }.onSuccess { id ->
+                _state.update { it.copy(creatingZone = false) }
+                selectZone(id)
+                onCreated()
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        creatingZone = false,
+                        error = "Création de la zone impossible : " +
+                            (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
+                    )
+                }
+                onCreated()
+            }
+        }
     }
 
     fun uploadPhoto(bytes: ByteArray) {
@@ -169,6 +205,8 @@ class AddWineViewModel @Inject constructor(
                         description = null,
                         photoUrl = null,
                     ).id
+                    // Pre-fills the next photo import with the same place.
+                    runCatching { settingsRepository.setLastWineEmplacement(empId) }
                     repository.saveObjet(buildEntity(s, empId))
                 }
                 result

@@ -48,6 +48,9 @@ import java.util.concurrent.Executors
  * On capture the photo is written to the app cache, compressed via
  * [compressImageFile] and handed to [onCaptured] on the main thread.
  *
+ * [maxDim] is the longest side of the JPEG handed back (800 px for object
+ * photos; the wine-label scan asks for 2048 px so small print stays legible).
+ *
  * [onClose] is called by the ✕ button and by the system back gesture. When
  * the composable leaves the composition the camera is unbound and the
  * capture executor shut down, so the camera LED never stays on.
@@ -57,6 +60,7 @@ fun CameraCapture(
     onCaptured: (ByteArray) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    maxDim: Int = 800,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -114,7 +118,7 @@ fun CameraCapture(
                         executor,
                         object : ImageCapture.OnImageSavedCallback {
                             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                val bytes = compressImageFile(file)
+                                val bytes = compressImageFile(file, maxDim)
                                 file.delete()
                                 mainExecutor.execute {
                                     capturing = false

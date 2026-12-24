@@ -29,6 +29,7 @@ internal fun formatIso(epoch: Long?): String? =
 fun ZoneDto.toEntity() = ZoneEntity(
     id = id, nom = nom, icone = icone, couleur = couleur,
     actif = actif, ordre = ordre, nbObjets = nbObjets,
+    site = site?.trim()?.takeIf { it.isNotEmpty() },
 )
 
 fun EmplacementDto.toEntity() = EmplacementEntity(

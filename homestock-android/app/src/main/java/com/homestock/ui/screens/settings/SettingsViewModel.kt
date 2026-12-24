@@ -11,6 +11,7 @@ import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.data.repository.AppSettings
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.SettingsRepository
+import com.homestock.domain.model.Sites
 import com.homestock.update.UpdateManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,9 +99,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setDebugMode(enabled) }
     }
 
-    fun addZone(nom: String) {
+    /** Creates a zone; [site] null = home ("Chez nous"). */
+    fun addZone(nom: String, site: String? = null) {
         viewModelScope.launch {
-            runCatching { repository.createZone(nom, "home", "#4A90D9") }
+            runCatching { repository.createZone(nom.trim(), "home", "#4A90D9", Sites.normalize(site)) }
                 .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
@@ -112,12 +114,20 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Update a zone's name, icon and colour in one shot (from the edit dialog). */
-    fun updateZoneDetails(zone: ZoneEntity, nom: String, icone: String, couleur: String) {
+    /** Update a zone's name, icon, colour and site in one shot (from the edit dialog). */
+    fun updateZoneDetails(
+        zone: ZoneEntity,
+        nom: String,
+        icone: String,
+        couleur: String,
+        site: String? = zone.site,
+    ) {
         val trimmed = nom.trim().ifBlank { zone.nom }
         viewModelScope.launch {
             runCatching {
-                repository.updateZone(zone.copy(nom = trimmed, icone = icone, couleur = couleur))
+                repository.updateZone(
+                    zone.copy(nom = trimmed, icone = icone, couleur = couleur, site = Sites.normalize(site)),
+                )
             }.onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }

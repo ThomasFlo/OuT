@@ -41,6 +41,7 @@ import com.homestock.ui.screens.search.SearchScreen
 import com.homestock.ui.screens.settings.SettingsScreen
 import com.homestock.ui.screens.setup.SetupScreen
 import com.homestock.ui.screens.wine.AddWineScreen
+import com.homestock.ui.screens.wine.WineImportScreen
 import com.homestock.ui.screens.wine.WineScreen
 import com.homestock.ui.screens.zones.ZoneDetailScreen
 import com.homestock.ui.screens.zones.ZonesScreen
@@ -250,15 +251,41 @@ private fun MainScaffold(
                     )
                 }
                 composable(Routes.WINE) { entry ->
+                    // Left by the photo import: "4 bouteilles ajoutées".
+                    val importMessage by entry.savedStateHandle
+                        .getStateFlow<String?>(Routes.WINE_IMPORT_RESULT, null)
+                        .collectAsStateWithLifecycle()
                     WineScreen(
                         onBack = { navController.popIfCurrent(entry) },
                         onObjet = { navController.navigate(Routes.objetDetail(it)) },
                         onAddBottle = { navController.navigate(Routes.ADD_WINE) },
+                        onImportPhoto = { source -> navController.navigate(Routes.wineImport(source.arg)) },
+                        importMessage = importMessage,
+                        onImportMessageShown = {
+                            entry.savedStateHandle.set<String?>(Routes.WINE_IMPORT_RESULT, null)
+                        },
                         connected = connected,
                     )
                 }
                 composable(Routes.ADD_WINE) { entry ->
                     AddWineScreen(onDone = { navController.popIfCurrent(entry) })
+                }
+                composable(
+                    Routes.WINE_IMPORT_PATTERN,
+                    arguments = listOf(
+                        navArgument("source") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    ),
+                ) { entry ->
+                    WineImportScreen(
+                        onBack = { navController.popIfCurrent(entry) },
+                        onDone = { message ->
+                            if (navController.currentBackStackEntry === entry) {
+                                navController.previousBackStackEntry?.savedStateHandle
+                                    ?.set(Routes.WINE_IMPORT_RESULT, message)
+                            }
+                            navController.popIfCurrent(entry)
+                        },
+                    )
                 }
             }
         }

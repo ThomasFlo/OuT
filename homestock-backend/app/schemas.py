@@ -1,7 +1,24 @@
 """Pydantic request/response schemas."""
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict
+
+# Max length of Zone.site (VARCHAR(80)).
+SITE_MAX_LEN = 80
+
+
+def normalize_site(value) -> str | None:
+    """Zone site label: trimmed, inner whitespace collapsed, at most 80
+    chars. None / "" / blank mean home ("Chez nous") and are stored as NULL,
+    so the apps can send "" to move a zone back home (Gson drops nulls)."""
+    if value is None:
+        return None
+    text = " ".join(str(value).split())
+    return text[:SITE_MAX_LEN].rstrip() or None
+
+
+SiteLabel = Annotated[str | None, BeforeValidator(normalize_site)]
 
 
 # ----- Categories -----
@@ -29,6 +46,8 @@ class ZoneBase(BaseModel):
     couleur: str = "#4A90D9"
     actif: bool = True
     ordre: int = 0
+    # None = home ("Chez nous"), else e.g. "Chez mes parents".
+    site: SiteLabel = None
 
 
 class ZoneCreate(ZoneBase):
@@ -41,6 +60,8 @@ class ZoneUpdate(BaseModel):
     couleur: str | None = None
     actif: bool | None = None
     ordre: int | None = None
+    # Absent = unchanged (older apps never send it); "" or null = back home.
+    site: SiteLabel = None
 
 
 class ZoneOut(ZoneBase):
@@ -121,6 +142,41 @@ class WinePriorityItem(BaseModel):
     photo_url: str | None = None
     urgency: str  # "past_peak" | "near_limit" | "past_limit"
     reason: str  # human-readable French explanation
+    # Site of the bottle's zone (None = home), for the "Chez mes parents" badge.
+    zone_site: str | None = None
+
+
+# ----- Wine photo scan (POST /vins/scan) -----
+class ScannedBottle(BaseModel):
+    """One bottle read on a photo by the vision model, normalised."""
+    nom: str | None = None
+    domaine: str | None = None
+    appellation: str | None = None
+    classement: str | None = None
+    millesime: int | None = None
+    type: str | None = None  # Rouge | Blanc | Rosé | Champagne | Autre
+    # Price sticker as read, formatted "21,90 €"; prix_achat is its value.
+    prix_etiquette: str | None = None
+    prix_achat: float | None = None
+    confiance: str | None = None  # haute | moyenne | faible
+    # Identical bottles on the photo are merged: how many were seen.
+    quantite: int = 1
+    # Best-effort match with a wine already in the cellar (server objet id).
+    existing_objet_id: int | None = None
+
+
+class WineScanOut(BaseModel):
+    photo_url: str | None = None
+    credits: int | None = None
+    model: str
+    model_label: str | None = None
+    bouteilles: list[ScannedBottle]
+
+
+# ----- Batch enrichment (POST /vins/enrich-batch) -----
+class EnrichBatchRequest(BaseModel):
+    ids: list[int]
+    tier: str | None = None
 
 
 # ----- Objets -----
@@ -169,6 +225,8 @@ class ObjetOut(ObjetBase):
 class ObjetSearchResult(ObjetOut):
     score: float = 0.0
     zone_nom: str | None = None
+    # Site of the zone (None = home), e.g. "Chez mes parents".
+    zone_site: str | None = None
 
 
 # ----- Search -----

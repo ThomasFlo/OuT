@@ -7,6 +7,7 @@ import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.WinePriorityDto
 import com.homestock.data.remote.dto.WineStats
 import com.homestock.data.repository.HomeStockRepository
+import com.homestock.domain.model.Sites
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -14,10 +15,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+/** Which house's bottles the list shows ("Toutes · Chez nous · <site>"). */
+sealed interface SiteFilter {
+    object All : SiteFilter
+    object Home : SiteFilter
+    data class At(val site: String) : SiteFilter
+}
 
 @HiltViewModel
 class WineViewModel @Inject constructor(
@@ -32,6 +41,21 @@ class WineViewModel @Inject constructor(
 
     private val _typeFilter = MutableStateFlow<String?>(null)
     val typeFilter: StateFlow<String?> = _typeFilter.asStateFlow()
+
+    private val _siteFilter = MutableStateFlow<SiteFilter>(SiteFilter.All)
+    val siteFilter: StateFlow<SiteFilter> = _siteFilter.asStateFlow()
+
+    /**
+     * Site of every emplacement (emplacementId → site, null = home), from the
+     * local cache, so the badges and the site filter work offline too.
+     */
+    val siteByEmplacement: StateFlow<Map<Long, String?>> = combine(
+        repository.observeAllEmplacements(),
+        repository.observeZones(),
+    ) { emplacements, zones ->
+        val siteByZone = zones.associate { it.id to Sites.normalize(it.site) }
+        emplacements.associate { it.id to siteByZone[it.zoneId] }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _priority = MutableStateFlow<List<WinePriorityDto>>(emptyList())
     val priority: StateFlow<List<WinePriorityDto>> = _priority.asStateFlow()
@@ -59,6 +83,15 @@ class WineViewModel @Inject constructor(
 
     fun setTypeFilter(type: String?) {
         _typeFilter.value = type
+    }
+
+    fun setSiteFilter(filter: SiteFilter) {
+        _siteFilter.value = filter
+    }
+
+    /** Shows [message] in the list's snackbar (e.g. "4 bouteilles ajoutées"). */
+    fun postMessage(message: String) {
+        _messages.trySend(message)
     }
 
     /** Called from the main thread only (UI clicks), so the set check is race-free. */

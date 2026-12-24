@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.homestock.domain.model.Sites
+import com.homestock.ui.components.SectionHeader
 import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneCard
 
@@ -53,8 +55,17 @@ fun ZonesScreen(
                     Text("Cave à vins")
                 }
             }
-            items(zones) { z ->
-                ZoneCard(z.nom, z.couleur, z.nbObjets, onClick = { onZone(z.id) }, icone = z.icone)
+            // Zones of another house ("Chez mes parents") get their own
+            // section; with only home zones the list is unchanged.
+            val groups = Sites.group(zones) { it.site }
+            val showHeaders = groups.any { it.first != null }
+            groups.forEach { (site, siteZones) ->
+                if (showHeaders) {
+                    item(key = "site-header-${site.orEmpty()}") { SectionHeader(Sites.label(site)) }
+                }
+                items(siteZones, key = { it.id }) { z ->
+                    ZoneCard(z.nom, z.couleur, z.nbObjets, onClick = { onZone(z.id) }, icone = z.icone)
+                }
             }
         }
     }

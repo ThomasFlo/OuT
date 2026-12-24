@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.homestock.data.remote.NasAddress
@@ -24,6 +25,8 @@ data class AppSettings(
     val notificationsEnabled: Boolean = true,
     val setupCompleted: Boolean = false,
     val debugMode: Boolean = false,
+    /** Emplacement of the last bottles added (pre-fills the photo import). */
+    val lastWineEmplacementId: Long? = null,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -38,6 +41,7 @@ class SettingsRepository(private val context: Context) {
         val NOTIF = booleanPreferencesKey("notifications")
         val SETUP = booleanPreferencesKey("setup_completed")
         val DEBUG = booleanPreferencesKey("debug_mode")
+        val LAST_WINE_EMPLACEMENT = longPreferencesKey("last_wine_emplacement")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -51,6 +55,7 @@ class SettingsRepository(private val context: Context) {
             notificationsEnabled = p[Keys.NOTIF] ?: true,
             setupCompleted = p[Keys.SETUP] ?: false,
             debugMode = p[Keys.DEBUG] ?: false,
+            lastWineEmplacementId = p[Keys.LAST_WINE_EMPLACEMENT],
         )
     }
 
@@ -82,5 +87,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDebugMode(enabled: Boolean) = context.dataStore.edit {
         it[Keys.DEBUG] = enabled
+    }
+
+    suspend fun setLastWineEmplacement(emplacementId: Long) = context.dataStore.edit {
+        it[Keys.LAST_WINE_EMPLACEMENT] = emplacementId
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,13 +17,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -36,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,31 +56,62 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.data.local.ObjetEntity
+import com.homestock.data.remote.dto.WinePriorityDto
+import com.homestock.domain.model.Sites
 import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.rememberConfirmHaptic
 
+/** How the photo import starts: camera or gallery (route argument). */
+enum class WineImportSource(val arg: String) {
+    CAMERA("camera"),
+    GALLERY("gallery"),
+}
+
+/**
+ * @param onImportPhoto opens the photo import (review screen) with the
+ *   chosen source.
+ * @param importMessage one-shot result of the photo import ("4 bouteilles
+ *   ajoutées"), shown as a snackbar; [onImportMessageShown] clears it.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WineScreen(
     onBack: () -> Unit,
     onObjet: (Long) -> Unit = {},
     onAddBottle: () -> Unit = {},
+    onImportPhoto: (WineImportSource) -> Unit = {},
+    importMessage: String? = null,
+    onImportMessageShown: () -> Unit = {},
     connected: Boolean = true,
     viewModel: WineViewModel = hiltViewModel(),
 ) {
     val wines by viewModel.wines.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val typeFilter by viewModel.typeFilter.collectAsStateWithLifecycle()
+    val siteFilter by viewModel.siteFilter.collectAsStateWithLifecycle()
+    val siteByEmplacement by viewModel.siteByEmplacement.collectAsStateWithLifecycle()
     val priority by viewModel.priority.collectAsStateWithLifecycle()
     val opening by viewModel.opening.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmOpen by remember { mutableStateOf<ObjetEntity?>(null) }
+    var choosingImportSource by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    // Back from the photo import: say how many bottles were added, and
+    // refresh the counters (the new bottles change them).
+    LaunchedEffect(importMessage) {
+        val message = importMessage ?: return@LaunchedEffect
+        viewModel.postMessage(message)
+        viewModel.refreshStats()
+        viewModel.refreshPriority()
+        onImportMessageShown()
     }
 
     // Back from a fiche (a bottle may have been opened or edited there):
@@ -92,7 +134,27 @@ fun WineScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val filtered = wines.filter { typeFilter == null || it.vinType == typeFilter }
+    fun siteOf(wine: ObjetEntity): String? = siteByEmplacement[wine.emplacementId]
+
+    // Houses other than home that hold bottles ("Chez mes parents"…).
+    val otherSites = Sites.others(wines.map { siteOf(it) })
+    // A filter on a site that no longer holds wine falls back to "Toutes".
+    val activeSiteFilter = when (val f = siteFilter) {
+        SiteFilter.All -> SiteFilter.All
+        SiteFilter.Home -> if (otherSites.isEmpty()) SiteFilter.All else SiteFilter.Home
+        is SiteFilter.At ->
+            if (otherSites.any { Sites.same(it, f.site) }) f else SiteFilter.All
+    }
+
+    val filtered = wines.filter { wine ->
+        val typeOk = typeFilter == null || wine.vinType == typeFilter
+        val siteOk = when (val f = activeSiteFilter) {
+            SiteFilter.All -> true
+            SiteFilter.Home -> Sites.isHome(siteOf(wine))
+            is SiteFilter.At -> Sites.same(siteOf(wine), f.site)
+        }
+        typeOk && siteOk
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -108,22 +170,30 @@ fun WineScreen(
             )
         },
         floatingActionButton = {
-            androidx.compose.material3.ExtendedFloatingActionButton(
-                onClick = onAddBottle,
-                icon = {
-                    androidx.compose.material3.Icon(
-                        Icons.Filled.Add,
-                        contentDescription = null,
-                    )
-                },
-                text = { Text("Ajouter une bouteille") },
-            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Several bottles at once from one photo of the shelf.
+                ExtendedFloatingActionButton(
+                    onClick = { choosingImportSource = true },
+                    icon = { Icon(Icons.Filled.AddAPhoto, contentDescription = null) },
+                    text = { Text("Importer depuis une photo") },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                ExtendedFloatingActionButton(
+                    onClick = onAddBottle,
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text("Ajouter une bouteille") },
+                )
+            }
         },
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
-            // Keep the last bottle clear of the "Ajouter une bouteille" FAB.
-            contentPadding = PaddingValues(bottom = 88.dp),
+            // Keep the last bottle clear of the two stacked FABs.
+            contentPadding = PaddingValues(bottom = 160.dp),
         ) {
             if (priority.isNotEmpty()) {
                 item {
@@ -135,12 +205,15 @@ fun WineScreen(
                     )
                 }
                 items(priority) { p ->
-                    PriorityCard(p, onClick = {
-                        // The list uses local objet localIds for routing; we
-                        // need to find the matching wine in the cached list
-                        // (server returns objet_id, ObjetEntity has localId).
-                        wines.firstOrNull { it.serverId == p.objetId }?.let { onObjet(it.localId) }
-                    })
+                    // The list uses local objet localIds for routing; we
+                    // need to find the matching wine in the cached list
+                    // (server returns objet_id, ObjetEntity has localId).
+                    val local = wines.firstOrNull { it.serverId == p.objetId }
+                    PriorityCard(
+                        p,
+                        site = local?.let { siteOf(it) } ?: Sites.normalize(p.zoneSite),
+                        onClick = { local?.let { onObjet(it.localId) } },
+                    )
                 }
             }
             item {
@@ -159,6 +232,52 @@ fun WineScreen(
                             s.parType.forEach { (type, n) ->
                                 Text("$type : $n", style = MaterialTheme.typography.bodyMedium)
                             }
+                            if (otherSites.isNotEmpty()) {
+                                // Where the bottles are (local cache, works offline).
+                                Spacer(Modifier.padding(top = 4.dp))
+                                Sites.group(wines) { siteOf(it) }.forEach { (site, siteWines) ->
+                                    val n = siteWines.sumOf { it.vinNombreBouteilles ?: 0 }
+                                    Text(
+                                        "${Sites.label(site)} : $n",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (otherSites.isNotEmpty()) {
+                item {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                        FilterChip(
+                            selected = activeSiteFilter == SiteFilter.All,
+                            onClick = { viewModel.setSiteFilter(SiteFilter.All) },
+                            label = { Text("Toutes") },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilterChip(
+                            selected = activeSiteFilter == SiteFilter.Home,
+                            onClick = { viewModel.setSiteFilter(SiteFilter.Home) },
+                            label = { Text(Sites.HOME_LABEL) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Home, contentDescription = null,
+                                    modifier = Modifier.size(16.dp))
+                            },
+                        )
+                        otherSites.forEach { site ->
+                            Spacer(Modifier.width(8.dp))
+                            val selected = activeSiteFilter.let { it is SiteFilter.At && Sites.same(it.site, site) }
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.setSiteFilter(SiteFilter.At(site)) },
+                                label = { Text(site) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Place, contentDescription = null,
+                                        modifier = Modifier.size(16.dp))
+                                },
+                            )
                         }
                     }
                 }
@@ -203,7 +322,8 @@ fun WineScreen(
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        SiteBadge(siteOf(wine), Modifier.padding(top = 4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             val count = wine.vinNombreBouteilles ?: 0
                             val isOpening = wine.serverId != null && wine.serverId in opening
                             Text("$count bouteille${if (count > 1) "s" else ""}")
@@ -232,6 +352,55 @@ fun WineScreen(
             onDismiss = { confirmOpen = null },
         )
     }
+
+    if (choosingImportSource) {
+        ImportSourceDialog(
+            onSource = { source ->
+                choosingImportSource = false
+                onImportPhoto(source)
+            },
+            onDismiss = { choosingImportSource = false },
+        )
+    }
+}
+
+/** Camera or gallery for the photo import. */
+@Composable
+private fun ImportSourceDialog(
+    onSource: (WineImportSource) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.AddAPhoto, contentDescription = null) },
+        title = { Text("Importer depuis une photo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Photographiez une étagère, étiquettes bien visibles : " +
+                        "les bouteilles sont reconnues automatiquement, vous vérifiez avant d'ajouter.",
+                )
+                Button(
+                    onClick = { onSource(WineImportSource.CAMERA) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Prendre une photo")
+                }
+                OutlinedButton(
+                    onClick = { onSource(WineImportSource.GALLERY) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Image, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choisir dans la galerie")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
 }
 
 @Composable
@@ -252,7 +421,8 @@ private fun OpenBottleDialog(
 
 @Composable
 private fun PriorityCard(
-    p: com.homestock.data.remote.dto.WinePriorityDto,
+    p: WinePriorityDto,
+    site: String?,
     onClick: () -> Unit,
 ) {
     // Colour-coding follows the urgency tiers from /vins/priority:
@@ -290,6 +460,8 @@ private fun PriorityCard(
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = onAccent)
             }
+            // Bottles kept at another house: not at hand tonight.
+            SiteBadge(site, Modifier.padding(top = 4.dp))
             Text(
                 p.reason,
                 style = MaterialTheme.typography.bodyMedium,

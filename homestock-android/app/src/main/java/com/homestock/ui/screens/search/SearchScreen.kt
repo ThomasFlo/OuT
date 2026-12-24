@@ -233,6 +233,7 @@ private fun SearchResults(
                 emplacementPhotoUrl = viewModel.photoUrl(r.emplacementPhotoUrl),
                 score = r.score,
                 showScore = debugMode,
+                zoneSite = r.zoneSite,
                 onClick = {
                     val id = r.objet.localId.takeIf { it != 0L }
                     if (id != null) onObjet(id)
