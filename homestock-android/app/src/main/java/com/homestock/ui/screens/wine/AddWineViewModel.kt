@@ -12,15 +12,16 @@ import com.homestock.data.repository.ObjetNotSyncedException
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.Categories
 import com.homestock.domain.model.Sites
+import com.homestock.ui.components.PlaceSummary
 import com.homestock.ui.components.relativePhotoPath
+import com.homestock.ui.components.resolvePlace
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -44,9 +45,9 @@ data class AddWineState(
     val type: String = "Rouge",
     val nombreBouteilles: String = "1",
     val photoUrl: String? = null,
+    /** Zone chosen (or just created) while no emplacement is picked yet. */
     val zoneId: Long? = null,
     val emplacementId: Long? = null,
-    val newEmplacementNom: String = "",
     val notes: String = "",
     val saving: Boolean = false,
     val uploading: Boolean = false,
@@ -55,7 +56,6 @@ data class AddWineState(
     val error: String? = null,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AddWineViewModel @Inject constructor(
     private val repository: HomeStockRepository,
@@ -66,23 +66,25 @@ class AddWineViewModel @Inject constructor(
     private val _state = MutableStateFlow(AddWineState())
     val state: StateFlow<AddWineState> = _state.asStateFlow()
 
-    // Only show active zones — deactivated zones in Settings shouldn't
-    // surface in the picker for new content.
-    val zones: StateFlow<List<ZoneEntity>> = repository.observeZones()
-        .map { it.filter(ZoneEntity::actif) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val allZones: StateFlow<List<ZoneEntity>> = repository.observeZones()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val allEmplacements: StateFlow<List<EmplacementEntity>> = repository.observeAllEmplacements()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Sites other than home already used by a zone (for the "Lieu" chips). */
     val knownSites: StateFlow<List<String>> = repository.observeZones()
         .map { zones -> Sites.others(zones.map { it.site }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val selectedZone = MutableStateFlow<Long?>(null)
-    val emplacements: StateFlow<List<EmplacementEntity>> = selectedZone
-        .flatMapLatest { zoneId ->
-            if (zoneId == null) flowOf(emptyList()) else repository.observeEmplacements(zoneId)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** The « Où ? » row (same picker as the objet form). */
+    val place: StateFlow<PlaceSummary?> = combine(
+        _state.map { it.zoneId to it.emplacementId }.distinctUntilChanged(),
+        allZones,
+        allEmplacements,
+    ) { (zoneId, empId), zones, emplacements ->
+        resolvePlace(zones, emplacements, zoneId, empId)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private var currentUser: String = "Utilisateur 1"
     private val saveInFlight = AtomicBoolean(false)
@@ -97,7 +99,6 @@ class AddWineViewModel @Inject constructor(
         // If launched from a specific zone (long-pressed a zone card, future
         // use), preselect it.
         savedStateHandle.get<String>("zoneId")?.toLongOrNull()?.let { preset ->
-            selectedZone.value = preset
             _state.update { it.copy(zoneId = preset) }
         }
         baseline = _state.value
@@ -111,20 +112,21 @@ class AddWineViewModel @Inject constructor(
 
     fun update(transform: (AddWineState) -> AddWineState) = _state.update(transform)
 
-    fun selectZone(zoneId: Long) {
-        selectedZone.value = zoneId
+    private fun selectZone(zoneId: Long) {
         _state.update { it.copy(zoneId = zoneId, emplacementId = null) }
     }
 
-    fun selectEmplacement(empId: Long?) {
-        _state.update { it.copy(emplacementId = empId) }
+    /** The « Où ? » picker's choice. */
+    fun selectPlace(place: PlaceSummary) {
+        _state.update { it.copy(zoneId = place.zoneId, emplacementId = place.emplacementId) }
     }
 
     /**
      * Creates a zone (e.g. "Cave des parents" at "Chez mes parents") and
-     * selects it; needs the NAS. [onCreated] closes the dialog.
+     * selects it; needs the NAS. [onCreated] closes the dialog and gets the
+     * new zone's id (null on failure, then [AddWineState.error] says why).
      */
-    fun createZone(nom: String, site: String?, onCreated: () -> Unit) {
+    fun createZone(nom: String, site: String?, onCreated: (Long?) -> Unit) {
         if (nom.isBlank() || _state.value.creatingZone) return
         _state.update { it.copy(creatingZone = true, error = null) }
         viewModelScope.launch {
@@ -133,7 +135,7 @@ class AddWineViewModel @Inject constructor(
             }.onSuccess { id ->
                 _state.update { it.copy(creatingZone = false) }
                 selectZone(id)
-                onCreated()
+                onCreated(id)
             }.onFailure { e ->
                 _state.update {
                     it.copy(
@@ -142,7 +144,7 @@ class AddWineViewModel @Inject constructor(
                             (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                     )
                 }
-                onCreated()
+                onCreated(null)
             }
         }
     }
@@ -186,8 +188,9 @@ class AddWineViewModel @Inject constructor(
             _state.update { it.copy(error = "Une appellation ou un nom est requis") }
             return
         }
-        if (s.zoneId == null || (s.emplacementId == null && s.newEmplacementNom.isBlank())) {
-            _state.update { it.copy(error = "Zone et emplacement sont requis") }
+        val empId = s.emplacementId
+        if (empId == null) {
+            _state.update { it.copy(error = "Choisissez où ranger la bouteille (« Où ? »).") }
             return
         }
         if (s.uploading) {
@@ -199,14 +202,10 @@ class AddWineViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val result = runCatching {
-                    val empId = s.emplacementId ?: repository.createEmplacement(
-                        zoneId = s.zoneId,
-                        nom = s.newEmplacementNom.trim(),
-                        description = null,
-                        photoUrl = null,
-                    ).id
-                    // Pre-fills the next photo import with the same place.
+                    // Pre-fills the next photo import with the same place,
+                    // and puts it first in the « Où ? » picker.
                     runCatching { settingsRepository.setLastWineEmplacement(empId) }
+                    runCatching { settingsRepository.addRecentEmplacement(empId) }
                     repository.saveObjet(buildEntity(s, empId))
                 }
                 result

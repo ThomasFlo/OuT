@@ -60,6 +60,12 @@ class SettingsRepository(private val context: Context) {
 
         /** « Consultés récemment »: objet local ids, most recent first ("12,5,40"). */
         val RECENTLY_VIEWED = stringPreferencesKey("recently_viewed")
+
+        /**
+         * Emplacements used lately (objet saved or moved there), most recent
+         * first ("7,3,12"): shown first by the « Où ? » picker.
+         */
+        val RECENT_EMPLACEMENTS = stringPreferencesKey("recent_emplacements")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -92,6 +98,21 @@ class SettingsRepository(private val context: Context) {
     suspend fun addRecentlyViewed(localId: Long) = context.dataStore.edit {
         val ids = listOf(localId) + parseIds(it[Keys.RECENTLY_VIEWED]).filter { id -> id != localId }
         it[Keys.RECENTLY_VIEWED] = ids.take(MAX_RECENTLY_VIEWED).joinToString(",")
+    }
+
+    /**
+     * Emplacements where objets were recently put (server ids, most recent
+     * first, at most [MAX_RECENT_EMPLACEMENTS]). Ids that no longer exist are
+     * simply skipped by the picker.
+     */
+    val recentEmplacements: Flow<List<Long>> = context.dataStore.data
+        .map { p -> parseIds(p[Keys.RECENT_EMPLACEMENTS]) }
+        .distinctUntilChanged()
+
+    suspend fun addRecentEmplacement(emplacementId: Long) = context.dataStore.edit {
+        val ids = listOf(emplacementId) +
+            parseIds(it[Keys.RECENT_EMPLACEMENTS]).filter { id -> id != emplacementId }
+        it[Keys.RECENT_EMPLACEMENTS] = ids.take(MAX_RECENT_EMPLACEMENTS).joinToString(",")
     }
 
     suspend fun setNas(host: String, port: Int) = context.dataStore.edit {
@@ -149,5 +170,6 @@ class SettingsRepository(private val context: Context) {
 
     companion object {
         const val MAX_RECENTLY_VIEWED = 8
+        const val MAX_RECENT_EMPLACEMENTS = 5
     }
 }

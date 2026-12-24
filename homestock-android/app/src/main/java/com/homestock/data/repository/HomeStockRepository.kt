@@ -174,6 +174,8 @@ class HomeStockRepository @Inject constructor(
             .withoutHidden()
     fun observeWines(): Flow<List<ObjetEntity>> =
         objetDao.observeWines(Categories.WINE).withoutHidden()
+    fun observeObjetsByEmplacement(emplacementId: Long): Flow<List<ObjetEntity>> =
+        objetDao.observeByEmplacement(emplacementId).withoutHidden()
 
     /**
      * The given objets in the order of [localIds] (« Consultés récemment »);

@@ -11,19 +11,22 @@ import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.ObjetNotSyncedException
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.SearchResult
+import com.homestock.ui.components.PlaceSummary
 import com.homestock.ui.components.relativePhotoPath
+import com.homestock.ui.components.resolvePlace
+import com.homestock.ui.feedback.UiMessages
 import com.homestock.ui.feedback.UndoableActions
+import com.homestock.util.normalizeForSearch
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -31,14 +34,21 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
+/** Which photo of the form is being taken / uploaded. */
+enum class PhotoTarget { OBJET, EMPLACEMENT }
+
 data class AddFormState(
-    val step: Int = 0,
     val nom: String = "",
     val categorie: String = "Autre",
     val sousCategorie: String = "",
     val photoObjetUrl: String? = null,
     val zoneId: Long? = null,
     val emplacementId: Long? = null,
+    /**
+     * Emplacement still to be created on save. Only set by a voice prefill
+     * ("range le marteau dans l'atelier") whose place matched no existing
+     * emplacement; the « Où ? » picker creates new ones immediately.
+     */
     val newEmplacementNom: String = "",
     val photoEmplacementUrl: String? = null,
     val quantite: String = "",
@@ -57,37 +67,56 @@ data class AddFormState(
     val vinPrixAchat: String = "",
     val vinABoirePartir: String = "",
     val saving: Boolean = false,
-    val uploading: Boolean = false,
+    /** Photo being uploaded (Save is disabled meanwhile), null when idle. */
+    val uploading: PhotoTarget? = null,
     val error: String? = null,
     val isEditing: Boolean = false,
+    /** Edit mode: the objet is still being read from the local cache. */
+    val loading: Boolean = false,
     /**
-     * Zone AND emplacement were given by the caller ("Ajouter ici", or kept
-     * after "Ajouter un autre ici"): the localisation step is skipped.
+     * Bumped by « Enregistrer et ajouter un autre »: the screen puts the
+     * cursor back in the name field and forgets "touched" errors.
      */
-    val locationPrefilled: Boolean = false,
-    /** Non-null right after a successful add: drives the "Ajouter un autre ici ?" prompt. */
-    val savedNom: String? = null,
-    /** Secondary warning attached to the last save (e.g. emplacement photo not updated). */
-    val notice: String? = null,
-)
+    val resetCount: Int = 0,
+) {
+    val isUploading: Boolean get() = uploading != null
+
+    /** A place is chosen: an emplacement, or (voice) a new one to create in a zone. */
+    val hasPlace: Boolean
+        get() = emplacementId != null || (zoneId != null && newEmplacementNom.isNotBlank())
+
+    /** What still prevents saving, as said under the buttons; null when complete. */
+    val missingHint: String?
+        get() = when {
+            nom.isBlank() && !hasPlace -> "Indiquez le nom et l'emplacement pour enregistrer."
+            nom.isBlank() -> "Indiquez le nom pour enregistrer."
+            !hasPlace && zoneId != null -> "Choisissez l'emplacement dans la zone pour enregistrer."
+            !hasPlace -> "Choisissez où le ranger pour enregistrer."
+            else -> null
+        }
+
+    val canSave: Boolean get() = missingHint == null && !saving && !isUploading && !loading
+}
 
 /** Fields that only describe the UI's transient state, ignored by unsaved-changes checks. */
 private fun AddFormState.comparable(): AddFormState = copy(
-    step = 0,
     saving = false,
-    uploading = false,
+    uploading = null,
     error = null,
-    locationPrefilled = false,
-    savedNom = null,
-    notice = null,
+    loading = false,
+    resetCount = 0,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+/**
+ * Single-page add / edit form (B3): photo, name, quantity, « Où ? », then
+ * « Plus de détails ». Edit mode when the `localId` nav argument is set.
+ */
 @HiltViewModel
 class AddObjetViewModel @Inject constructor(
     private val repository: HomeStockRepository,
     private val settingsRepository: SettingsRepository,
     private val undoableActions: UndoableActions,
+    private val uiMessages: UiMessages,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -96,23 +125,29 @@ class AddObjetViewModel @Inject constructor(
 
     val categories: StateFlow<List<String>> = repository.categories
 
-    val zones: StateFlow<List<ZoneEntity>> = repository.observeZones()
-        .map { it.filter(ZoneEntity::actif) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Every zone, inactive ones included: an edited objet may live in one. */
+    private val allZones: StateFlow<List<ZoneEntity>> = repository.observeZones()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val selectedZone = MutableStateFlow<Long?>(null)
-    val emplacements: StateFlow<List<EmplacementEntity>> = selectedZone
-        .flatMapLatest { zoneId ->
-            if (zoneId == null) flowOf(emptyList()) else repository.observeEmplacements(zoneId)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val allEmplacements: StateFlow<List<EmplacementEntity>> = repository.observeAllEmplacements()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // Auto-suggest similar existing objects as the name is typed (debounced
-    // semantic search). Lets the user reuse an existing category/location.
+    /** The « Où ? » row: « Zone › Emplacement » (+ site), null while nothing is chosen. */
+    val place: StateFlow<PlaceSummary?> = combine(
+        _state.map { Triple(it.zoneId, it.emplacementId, it.newEmplacementNom) }.distinctUntilChanged(),
+        allZones,
+        allEmplacements,
+    ) { (zoneId, empId, newNom), zones, emplacements ->
+        resolvePlace(zones, emplacements, zoneId, empId, newNom)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    // Similar existing objects as the name is typed (debounced search): a
+    // non-blocking hint that lets the user reuse a category / location.
     private val _suggestions = MutableStateFlow<List<SearchResult>>(emptyList())
     val suggestions: StateFlow<List<SearchResult>> = _suggestions.asStateFlow()
 
     private var currentUser: String = "Utilisateur 1"
+
     // Set when editing an existing object: lets us preserve server id,
     // creation date and author across the save instead of creating a new row.
     private var editingEntity: ObjetEntity? = null
@@ -164,50 +199,58 @@ class AddObjetViewModel @Inject constructor(
 
     /**
      * Reuse an existing object's name & category when picking a suggestion.
-     * Its location is reused too, unless the caller pinned one ("Ajouter
-     * ici"): then the object goes where the user asked.
+     * Its location is reused too, unless a place is already chosen ("Ajouter
+     * ici", picked by hand): then the object goes where the user asked.
      */
     fun applySuggestion(result: SearchResult) {
         _suggestions.value = emptyList()
-        if (_state.value.locationPrefilled) {
-            _state.update {
-                it.copy(
-                    nom = result.objet.nom,
-                    categorie = result.objet.categorie,
-                    sousCategorie = result.objet.sousCategorie.orEmpty(),
-                )
-            }
-            return
-        }
+        val takePlace = !_state.value.hasPlace
         viewModelScope.launch {
-            val zoneId = repository.getEmplacement(result.objet.emplacementId)?.zoneId
-            selectedZone.value = zoneId
+            val zoneId = if (takePlace) repository.getEmplacement(result.objet.emplacementId)?.zoneId else null
             _state.update {
-                it.copy(
+                val base = it.copy(
                     nom = result.objet.nom,
                     categorie = result.objet.categorie,
                     sousCategorie = result.objet.sousCategorie.orEmpty(),
-                    zoneId = zoneId,
-                    emplacementId = result.objet.emplacementId,
-                    newEmplacementNom = "",
                 )
+                // Re-checked: the user may have picked a place meanwhile.
+                if (zoneId != null && !base.hasPlace) {
+                    base.copy(
+                        zoneId = zoneId,
+                        emplacementId = result.objet.emplacementId,
+                        newEmplacementNom = "",
+                    )
+                } else {
+                    base
+                }
             }
         }
     }
 
+    fun dismissSuggestions() {
+        _suggestions.value = emptyList()
+    }
+
     private fun loadForEdit(localId: Long) {
+        _state.update { it.copy(isEditing = true, loading = true) }
         viewModelScope.launch {
-            val obj = repository.getObjet(localId) ?: return@launch
+            val obj = repository.getObjet(localId)
+            if (obj == null) {
+                _state.update { it.copy(loading = false, error = "Cet objet n'existe plus.") }
+                baseline = _state.value
+                return@launch
+            }
             editingEntity = obj
-            selectedZone.value = repository.getEmplacement(obj.emplacementId)?.zoneId
+            val zoneId = repository.getEmplacement(obj.emplacementId)?.zoneId
             _state.update {
                 it.copy(
                     isEditing = true,
+                    loading = false,
                     nom = obj.nom,
                     categorie = obj.categorie,
                     sousCategorie = obj.sousCategorie.orEmpty(),
                     photoObjetUrl = obj.photoUrl,
-                    zoneId = selectedZone.value,
+                    zoneId = zoneId,
                     emplacementId = obj.emplacementId,
                     quantite = obj.quantite?.toString().orEmpty(),
                     unite = obj.unite.orEmpty(),
@@ -230,8 +273,9 @@ class AddObjetViewModel @Inject constructor(
     }
 
     /**
-     * Prefill from the nav arguments: voice command (nom / emp / qty) or
-     * "Ajouter ici" (zoneId + empId).
+     * Prefill from the nav arguments: voice command (nom / emp / qty),
+     * « Ajouter ici » (zoneId + empId, or a zone only), or the empty-search
+     * CTA (nom).
      *
      * Navigation has ALREADY URL-decoded these values once; decoding them a
      * second time (as this used to do) turned a literal "+" into a space and
@@ -240,7 +284,7 @@ class AddObjetViewModel @Inject constructor(
     private fun applyNavPrefill(savedStateHandle: SavedStateHandle) {
         val nom = savedStateHandle.get<String>("nom")?.takeIf { it.isNotBlank() }
         val zoneId = savedStateHandle.get<String>("zoneId")?.toLongOrNull()
-        val emp = savedStateHandle.get<String>("emp")?.takeIf { it.isNotBlank() }
+        val emp = savedStateHandle.get<String>("emp")?.trim()?.takeIf { it.isNotBlank() }
         val qty = savedStateHandle.get<String>("qty")
             ?.filter(Char::isDigit)
             ?.takeIf { it.isNotEmpty() }
@@ -255,34 +299,67 @@ class AddObjetViewModel @Inject constructor(
                 nom = nom ?: it.nom,
                 zoneId = zoneId,
                 emplacementId = empId,
-                newEmplacementNom = if (empId == null) emp ?: it.newEmplacementNom else "",
+                newEmplacementNom = if (empId == null && zoneId != null) emp.orEmpty() else "",
                 quantite = qty ?: it.quantite,
-                locationPrefilled = zoneId != null && empId != null,
             )
         }
-        selectedZone.value = zoneId
+        // A dictated place ("dans l'établi") that names an existing
+        // emplacement of the zone: select it instead of creating a twin.
+        if (empId == null && zoneId != null && emp != null) {
+            viewModelScope.launch {
+                val key = placeKey(emp)
+                val match = runCatching { repository.observeEmplacements(zoneId).first() }
+                    .getOrNull()
+                    ?.firstOrNull { placeKey(it.nomEmplacement) == key }
+                    ?: return@launch
+                _state.update {
+                    // Untouched since the prefill: take the existing one.
+                    if (it.zoneId == zoneId && it.emplacementId == null && it.newEmplacementNom == emp) {
+                        it.copy(emplacementId = match.id, newEmplacementNom = "")
+                    } else {
+                        it
+                    }
+                }
+                baseline = baseline?.copy(emplacementId = match.id)
+            }
+        }
+    }
+
+    /** "L'établi" / "le Établi " → "etabli", to match a dictated place with a name. */
+    private fun placeKey(name: String): String {
+        var key = normalizeForSearch(name.trim()).replace('’', '\'')
+        for (article in listOf("l'", "le ", "la ", "les ")) {
+            if (key.startsWith(article)) {
+                key = key.removePrefix(article)
+                break
+            }
+        }
+        return key.trim()
     }
 
     fun update(transform: (AddFormState) -> AddFormState) = _state.update(transform)
 
-    fun selectZone(zoneId: Long) {
-        selectedZone.value = zoneId
-        _state.update { it.copy(zoneId = zoneId, emplacementId = null) }
+    /** The « Où ? » picker's choice (always a real emplacement). */
+    fun selectPlace(place: PlaceSummary) {
+        _state.update {
+            it.copy(
+                zoneId = place.zoneId,
+                emplacementId = place.emplacementId,
+                newEmplacementNom = "",
+            )
+        }
     }
 
-    /** Step 0 = objet, 1 = localisation, 2 = détails, 3 = récapitulatif. */
-    fun nextStep() = _state.update {
-        val next = if (it.step == 0 && it.locationPrefilled) 2 else it.step + 1
-        it.copy(step = next.coerceAtMost(3))
+    /**
+     * Quantity stepper: an empty field counts as 1 (an object without a
+     * quantity is "one of it"); « − » stops at 1, an empty field stays empty
+     * until « + » is used.
+     */
+    fun stepQuantity(delta: Int) = _state.update {
+        val current = it.quantite.toIntOrNull() ?: 1
+        val next = (current + delta).coerceIn(1, MAX_QUANTITY)
+        if (it.quantite.isEmpty() && delta < 0) it else it.copy(quantite = next.toString())
     }
-
-    fun prevStep() = _state.update {
-        val prev = if (it.step == 2 && it.locationPrefilled) 0 else it.step - 1
-        it.copy(step = prev.coerceAtLeast(0))
-    }
-
-    /** "Changer" on the prefilled location: show the localisation step again. */
-    fun changeLocation() = _state.update { it.copy(locationPrefilled = false, step = 1) }
 
     /** True when leaving now would throw away something the user typed or shot. */
     fun hasUnsavedChanges(): Boolean {
@@ -290,24 +367,29 @@ class AddObjetViewModel @Inject constructor(
         return _state.value.comparable() != base.comparable()
     }
 
-    fun uploadObjetPhoto(bytes: ByteArray) = upload(bytes) { url ->
+    fun uploadObjetPhoto(bytes: ByteArray) = upload(bytes, PhotoTarget.OBJET) { url ->
         _state.update { it.copy(photoObjetUrl = url) }
     }
 
-    fun uploadEmplacementPhoto(bytes: ByteArray) = upload(bytes) { url ->
+    fun uploadEmplacementPhoto(bytes: ByteArray) = upload(bytes, PhotoTarget.EMPLACEMENT) { url ->
         _state.update { it.copy(photoEmplacementUrl = url) }
     }
 
-    private fun upload(bytes: ByteArray, onUrl: (String) -> Unit) {
+    fun clearObjetPhoto() = _state.update { it.copy(photoObjetUrl = null) }
+
+    fun clearEmplacementPhoto() = _state.update { it.copy(photoEmplacementUrl = null) }
+
+    private fun upload(bytes: ByteArray, target: PhotoTarget, onUrl: (String) -> Unit) {
+        if (_state.value.isUploading) return
+        _state.update { it.copy(uploading = target, error = null) }
         viewModelScope.launch {
-            _state.update { it.copy(uploading = true, error = null) }
             val url = repository.uploadPhoto(bytes)
             if (url == null) {
                 // Keep whatever photo was there before: a failed upload must
                 // never silently erase an existing picture.
                 _state.update {
                     it.copy(
-                        uploading = false,
+                        uploading = null,
                         error = "L'envoi de la photo a échoué (NAS injoignable ?). " +
                             "La photo précédente est conservée, réessayez.",
                     )
@@ -315,7 +397,7 @@ class AddObjetViewModel @Inject constructor(
                 return@launch
             }
             onUrl(relativePhotoPath(url))
-            _state.update { it.copy(uploading = false) }
+            _state.update { it.copy(uploading = null) }
         }
     }
 
@@ -330,31 +412,36 @@ class AddObjetViewModel @Inject constructor(
      */
     fun delete(onDeleted: () -> Unit) {
         val target = editingEntity ?: return
-        // Hard guard against re-entry: a rapid double tap on the confirm
-        // dialog must close the editor only once.
+        // Hard guard against re-entry: a rapid double tap must close the
+        // editor only once.
         if (!deleteInFlight.compareAndSet(false, true)) return
         undoableActions.deleteObjet(target.localId, target.nom)
         onDeleted()
     }
 
     /**
-     * Saves the form. In edit mode [onEdited] is called (with an optional
-     * warning to show) so the screen can close; in add mode the state's
-     * [AddFormState.savedNom] is set instead and the screen offers
-     * "Ajouter un autre ici" / "Terminé".
+     * Saves the form. Offline-safe: when the NAS write fails the objet is
+     * still stored on this phone (pending sync) and that counts as saved,
+     * with a notice.
+     *
+     * @param addAnother « Enregistrer et ajouter un autre » (add mode): the
+     *   form stays open, keeps the place and the category, and clears the
+     *   per-item fields; « Tournevis ajouté » is shown.
+     * @param onClose called on success when the screen should close (a plain
+     *   « Enregistrer », or any save in edit mode).
      */
-    fun save(onEdited: (warning: String?) -> Unit) {
+    fun save(addAnother: Boolean = false, onClose: () -> Unit) {
         val s = _state.value
-        if (s.nom.isBlank() || s.zoneId == null ||
-            (s.emplacementId == null && s.newEmplacementNom.isBlank())
-        ) {
-            _state.update { it.copy(error = "Nom, zone et emplacement sont requis") }
+        if (s.loading) return
+        s.missingHint?.let { hint ->
+            _state.update { it.copy(error = hint) }
             return
         }
-        if (s.uploading) {
+        if (s.isUploading) {
             _state.update { it.copy(error = "Patientez : une photo est en cours d'envoi.") }
             return
         }
+        val zoneId = s.zoneId
         // CAS guard — see saveInFlight declaration above. Without this, a fast
         // double-tap on "Enregistrer" raced past the button's enabled flag and
         // produced two POST /objets calls → two rows with consecutive ids.
@@ -368,7 +455,7 @@ class AddObjetViewModel @Inject constructor(
                 var offlineNote: String? = null
                 val result = runCatching {
                     val emplacementId = s.emplacementId ?: repository.createEmplacement(
-                        zoneId = s.zoneId,
+                        zoneId = requireNotNull(zoneId),
                         nom = s.newEmplacementNom.trim(),
                         description = null,
                         photoUrl = s.photoEmplacementUrl,
@@ -382,31 +469,15 @@ class AddObjetViewModel @Inject constructor(
                 }
                 result
                     .onSuccess { emplacementId ->
+                        runCatching { settingsRepository.addRecentEmplacement(emplacementId) }
                         // A location photo taken for an EXISTING emplacement
-                        // used to be dropped; push it to that emplacement now.
-                        val warning = offlineNote ?: if (s.emplacementId != null && s.photoEmplacementUrl != null) {
+                        // is pushed to that emplacement now.
+                        val photoWarning = if (s.emplacementId != null && s.photoEmplacementUrl != null) {
                             updateExistingEmplacementPhoto(s.emplacementId, s.photoEmplacementUrl)
                         } else {
                             null
                         }
-                        if (s.isEditing) {
-                            _state.update { it.copy(saving = false) }
-                            baseline = _state.value
-                            onEdited(warning)
-                        } else {
-                            _state.update {
-                                it.copy(
-                                    saving = false,
-                                    // Keep the (possibly just created) emplacement
-                                    // for "Ajouter un autre ici".
-                                    emplacementId = emplacementId,
-                                    newEmplacementNom = "",
-                                    photoEmplacementUrl = null,
-                                    savedNom = s.nom.trim(),
-                                    notice = warning,
-                                )
-                            }
-                        }
+                        onSaved(s, emplacementId, offlineNote, photoWarning, addAnother, onClose)
                     }
                     .onFailure { e ->
                         _state.update {
@@ -423,26 +494,49 @@ class AddObjetViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Rafale mode: after a successful add, start a new object at the same
-     * place. Only the per-item fields are cleared (name, photo, description,
-     * quantity, expiry); zone, emplacement and category are kept and the
-     * localisation step is skipped.
-     */
-    fun addAnotherHere() {
+    private fun onSaved(
+        s: AddFormState,
+        emplacementId: Long,
+        offlineNote: String?,
+        photoWarning: String?,
+        addAnother: Boolean,
+        onClose: () -> Unit,
+    ) {
+        val nom = s.nom.trim()
+        // One message (a new one would replace the previous on screen).
+        val notes = listOfNotNull(offlineNote, photoWarning)
+        if (s.isEditing) {
+            _state.update { it.copy(saving = false) }
+            baseline = _state.value
+            if (notes.isNotEmpty()) uiMessages.show(notes.joinToString("\n"), long = true)
+            onClose()
+            return
+        }
+        val text = if (notes.isEmpty()) "$nom ajouté" else "$nom ajouté. " + notes.joinToString("\n")
+        uiMessages.show(text, long = notes.isNotEmpty())
+        if (!addAnother) {
+            _state.update { it.copy(saving = false) }
+            baseline = _state.value
+            onClose()
+            return
+        }
+        // Rafale: same place and category; only the per-item fields are
+        // cleared (name, photo, quantity, description, expiry). The emplacement
+        // photo, already applied, is not offered again.
         _suggestions.value = emptyList()
         _state.update {
             it.copy(
-                step = 0,
+                saving = false,
+                emplacementId = emplacementId,
+                newEmplacementNom = "",
+                photoEmplacementUrl = null,
                 nom = "",
                 photoObjetUrl = null,
-                notes = "",
                 quantite = "",
+                notes = "",
                 dateExpiration = null,
                 error = null,
-                savedNom = null,
-                notice = null,
-                locationPrefilled = it.zoneId != null && it.emplacementId != null,
+                resetCount = it.resetCount + 1,
             )
         }
         baseline = _state.value
@@ -456,8 +550,8 @@ class AddObjetViewModel @Inject constructor(
             .fold(
                 onSuccess = { null },
                 onFailure = { e ->
-                    "Objet enregistré, mais la photo de l'emplacement n'a pas pu être " +
-                        "mise à jour : " + (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue")
+                    "La photo de l'emplacement n'a pas pu être mise à jour : " +
+                        (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue")
                 },
             )
     }
@@ -491,5 +585,9 @@ class AddObjetViewModel @Inject constructor(
             vinPrixAchat = s.vinPrixAchat.toDoubleOrNull(),
             vinABoirePartir = s.vinABoirePartir.toIntOrNull(),
         )
+    }
+
+    private companion object {
+        const val MAX_QUANTITY = 9_999
     }
 }

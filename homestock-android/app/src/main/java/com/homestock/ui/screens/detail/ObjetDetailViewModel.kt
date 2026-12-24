@@ -10,14 +10,30 @@ import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.VinDto
 import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.data.repository.HomeStockRepository
+import com.homestock.data.repository.ObjetNotSyncedException
+import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.Categories
+import com.homestock.domain.model.Sites
+import com.homestock.ui.components.PlaceSummary
 import com.homestock.ui.feedback.UiMessages
 import com.homestock.ui.feedback.UndoableActions
 import com.homestock.util.formatThousands
+import com.homestock.voice.TtsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +49,7 @@ data class StreamedWindow(
 data class ObjetDetailState(
     val objet: ObjetEntity? = null,
     val zoneId: Long? = null,
+    val emplacementId: Long? = null,
     val zoneNom: String? = null,
     val zoneIcone: String? = null,
     val zoneCouleur: String? = null,
@@ -63,13 +80,29 @@ data class ObjetDetailState(
     val openingBottle: Boolean = false,
     /** The object no longer exists locally (deleted here, in the editor or on another phone). */
     val deleted: Boolean = false,
-)
+    /**
+     * Quantity shown while « − » / « + » taps are being debounced, before
+     * it is saved; null = the saved [ObjetEntity.quantite] applies.
+     */
+    val pendingQuantite: Int? = null,
+) {
+    /** Still reading the objet from the local cache (skeleton on screen). */
+    val loading: Boolean get() = objet == null && !deleted
 
+    /** Quantity on screen: the one being tapped in, else the saved one (no quantity = 1). */
+    val shownQuantite: Int get() = pendingQuantite ?: objet?.quantite ?: 1
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ObjetDetailViewModel @Inject constructor(
     private val repository: HomeStockRepository,
+    private val settingsRepository: SettingsRepository,
     private val uiMessages: UiMessages,
     private val undoableActions: UndoableActions,
+    private val tts: TtsManager,
+    /** Application scope: a quantity change still saves if the fiche is left at once. */
+    private val appScope: CoroutineScope,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -85,8 +118,29 @@ class ObjetDetailViewModel @Inject constructor(
 
     private var enrichmentFetched = false
 
+    private var voiceLanguage: String = "fr-FR"
+
+    /** « Lire » was used here (only then is the speech stopped when leaving). */
+    private var spoke = false
+
+    /** Debounced save of the quantity (« − » / « + » taps in a row = one save). */
+    private var quantityJob: Job? = null
+
+    /** The other objets of the same emplacement (« Aussi dans ce rangement »). */
+    val siblings: StateFlow<List<ObjetEntity>> = _state
+        .map { it.objet?.emplacementId }
+        .distinctUntilChanged()
+        .flatMapLatest { empId ->
+            if (empId == null) flowOf(emptyList()) else repository.observeObjetsByEmplacement(empId)
+        }
+        .map { list -> list.filter { it.localId != localId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     init {
         observe()
+        viewModelScope.launch {
+            settingsRepository.settings.collect { voiceLanguage = it.voiceLanguage }
+        }
     }
 
     /**
@@ -106,6 +160,7 @@ class ObjetDetailViewModel @Inject constructor(
                     it.copy(
                         objet = objet,
                         zoneId = zone?.id,
+                        emplacementId = emp?.id ?: objet.emplacementId,
                         zoneNom = zone?.nom,
                         zoneIcone = zone?.icone,
                         zoneCouleur = zone?.couleur,
@@ -299,5 +354,91 @@ class ObjetDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * « Déplacer »: saves the objet in [place] right away; « Déplacé vers
+     * Garage › Établi · Annuler » follows (see [UndoableActions.moveObjet]).
+     */
+    fun moveTo(place: PlaceSummary) {
+        val objet = _state.value.objet ?: return
+        val target = place.emplacementId ?: return
+        if (target == objet.emplacementId) return
+        undoableActions.moveObjet(objet.localId, target, place.label)
+        viewModelScope.launch { runCatching { settingsRepository.addRecentEmplacement(target) } }
+    }
+
+    /**
+     * « Lire »: says where it is, with the same sentence as the voice
+     * « Où est… ? » answer (Sites.locationSentence).
+     */
+    fun speakLocation() {
+        val s = _state.value
+        val objet = s.objet ?: return
+        spoke = true
+        tts.speak(
+            Sites.locationSentence(
+                nom = objet.nom,
+                zoneNom = s.zoneNom,
+                emplacementNom = s.emplacementNom,
+                site = s.zoneSite,
+            ),
+            voiceLanguage,
+        )
+    }
+
+    /**
+     * Inline quantity « − » / « + »: shown at once, saved
+     * [QUANTITY_SAVE_DELAY_MS] after the last tap (offline-safe: without the
+     * NAS it is kept on this phone and pushed on the next sync).
+     */
+    fun changeQuantity(delta: Int) {
+        val s = _state.value
+        if (s.objet == null) return
+        val next = (s.shownQuantite + delta).coerceIn(0, MAX_QUANTITY)
+        if (next == s.shownQuantite) return
+        _state.update { it.copy(pendingQuantite = next) }
+        quantityJob?.cancel()
+        quantityJob = appScope.launch {
+            delay(QUANTITY_SAVE_DELAY_MS)
+            commitQuantity(next)
+        }
+    }
+
+    private suspend fun commitQuantity(quantite: Int) {
+        try {
+            // Re-read: the row may have changed (sync, other phone) meanwhile.
+            val row = repository.getObjet(localId) ?: return
+            if (row.quantite != quantite) {
+                try {
+                    repository.saveObjet(row.copy(quantite = quantite))
+                } catch (e: ObjetNotSyncedException) {
+                    // Saved on this phone; the sync strip shows it is pending.
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            uiMessages.show(
+                "Quantité non enregistrée : " +
+                    (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
+                long = true,
+            )
+        } finally {
+            // A newer tap keeps its own pending value.
+            _state.update { if (it.pendingQuantite == quantite) it.copy(pendingQuantite = null) else it }
+        }
+    }
+
     fun photoUrl(relative: String?): String? = repository.absolutePhotoUrl(relative)
+
+    override fun onCleared() {
+        super.onCleared()
+        // « Lire » is about this fiche: stop talking once it is left (but
+        // never cut the « Où est… ? » answer that opened it).
+        if (spoke) tts.stop()
+    }
+
+    private companion object {
+        const val QUANTITY_SAVE_DELAY_MS = 700L
+        const val MAX_QUANTITY = 9_999
+    }
 }

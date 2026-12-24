@@ -1,9 +1,14 @@
 package com.homestock.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -129,7 +134,9 @@ private fun snackbarClearance(route: String?): Dp = when (route) {
     Routes.SEARCH -> 88.dp // « Où est… ? »
     Routes.WINE -> 148.dp // « Importer depuis une photo » + « Ajouter une bouteille »
     Routes.ZONE_DETAIL -> 72.dp // « Ajouter ici »
-    Routes.ADD_PATTERN, Routes.OBJET_EDIT -> 72.dp // Précédent / Suivant bar
+    Routes.ADD_PATTERN -> 144.dp // « Enregistrer » + « Enregistrer et ajouter un autre »
+    Routes.OBJET_EDIT -> 96.dp // « Enregistrer »
+    Routes.ADD_WINE -> 72.dp // « Enregistrer la bouteille »
     else -> 0.dp
 }
 
@@ -200,7 +207,12 @@ private fun MainScaffold(
             snackbarHost = {
                 SnackbarHost(
                     snackbarHostState,
-                    Modifier.padding(bottom = snackbarClearance(currentRoute)),
+                    Modifier
+                        .padding(bottom = snackbarClearance(currentRoute))
+                        // Above the keyboard (e.g. « Tournevis ajouté » while
+                        // typing the next one); the navigation bar is already
+                        // accounted for by the Scaffold.
+                        .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
                 )
             },
             bottomBar = {
@@ -355,11 +367,13 @@ private fun MainScaffold(
                             onEdit = { navController.navigate(Routes.editObjet(it)) },
                             onZone = { navController.navigate(Routes.zoneDetail(it)) },
                             onCategory = { navController.navigate(Routes.categoryDetail(it)) },
+                            // « Aussi dans ce rangement »: another fiche on top.
+                            onObjet = openObjet,
                             connected = connected,
                         )
                     }
                     composable(Routes.OBJET_EDIT) { entry ->
-                        // Reuses the add stepper in edit mode (localId nav arg).
+                        // Reuses the add form in edit mode (localId nav arg).
                         AddObjetScreen(
                             onDone = { navController.popIfCurrent(entry) },
                             onDeleted = {

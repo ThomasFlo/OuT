@@ -97,6 +97,13 @@ interface ObjetDao {
     @Query("SELECT * FROM objets WHERE localId = :localId")
     fun observeByLocalId(localId: Long): Flow<ObjetEntity?>
 
+    /** Objets stored in one emplacement (fiche: « Aussi dans ce rangement »). */
+    @Query(
+        "SELECT * FROM objets WHERE emplacementId = :emplacementId AND pendingDelete = 0 " +
+            "ORDER BY nom COLLATE NOCASE"
+    )
+    fun observeByEmplacement(emplacementId: Long): Flow<List<ObjetEntity>>
+
     /** Order is not guaranteed: callers re-order by [localIds]. */
     @Query("SELECT * FROM objets WHERE localId IN (:localIds) AND pendingDelete = 0")
     fun observeByLocalIds(localIds: List<Long>): Flow<List<ObjetEntity>>

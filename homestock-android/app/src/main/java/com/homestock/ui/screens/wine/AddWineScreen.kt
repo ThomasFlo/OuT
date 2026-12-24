@@ -54,11 +54,12 @@ import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.CameraCapture
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.CreateZoneDialog
+import com.homestock.ui.components.EmplacementField
+import com.homestock.ui.components.EmplacementPickerSheet
 import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.PhotoThumbnail
-import com.homestock.ui.components.ZoneSiteDropdown
 import com.homestock.ui.feedback.LocalUiMessages
 
 /**
@@ -78,13 +79,17 @@ fun AddWineScreen(
     viewModel: AddWineViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val zones by viewModel.zones.collectAsStateWithLifecycle()
+    val place by viewModel.place.collectAsStateWithLifecycle()
     val knownSites by viewModel.knownSites.collectAsStateWithLifecycle()
-    val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
     val uiMessages = LocalUiMessages.current
     var capturingPhoto by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var showCreateZone by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    // « Enregistrer » was tried: a missing « Où ? » is then shown on the field.
+    var saveTried by remember { mutableStateOf(false) }
+    // Zone to unfold when the picker reopens after « Nouvelle zone ».
+    var pickerZoneId by remember { mutableStateOf<Long?>(null) }
     val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
         if (!granted) {
             // Reset so the "Caméra" button works again on the next tap.
@@ -137,7 +142,10 @@ fun AddWineScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
-                    onClick = { viewModel.save(onDone) },
+                    onClick = {
+                        saveTried = true
+                        viewModel.save(onDone)
+                    },
                     enabled = !state.saving && !state.uploading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -220,41 +228,20 @@ fun AddWineScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("Emplacement", fontWeight = FontWeight.SemiBold)
-            // Grouped by site: "Chez nous" first, then e.g. "Chez mes parents".
-            ZoneSiteDropdown(
-                zones = zones,
-                selectedId = state.zoneId,
-                onSelect = viewModel::selectZone,
-                onCreateZone = { showCreateZone = true },
+            // Same « Où ? » picker as the objet form: recent places first,
+            // zones grouped by site ("Chez mes parents"…), new emplacement
+            // inline, and here « Nouvelle zone » for another cellar.
+            val placeMissing = saveTried && place?.isComplete != true
+            EmplacementField(
+                place = place,
+                onClick = {
+                    pickerZoneId = null
+                    showPicker = true
+                },
+                placeholder = "Choisir la cave, l'étagère…",
+                isError = placeMissing,
+                supportingText = if (placeMissing) "Choisissez où ranger la bouteille." else null,
             )
-            TextButton(onClick = { showCreateZone = true }) {
-                Text("+ Nouvelle zone (ex. cave des parents)")
-            }
-            if (state.zoneId != null && emplacements.isNotEmpty()) {
-                EmplacementDropdown(
-                    items = emplacements.map { it.id to it.nomEmplacement },
-                    selectedId = state.emplacementId,
-                    onSelect = viewModel::selectEmplacement,
-                )
-            }
-            if (state.zoneId != null) {
-                // Created on the NAS: unavailable offline (a typed name is kept).
-                val connected = LocalSyncStatus.current.connected
-                OutlinedTextField(
-                    value = state.newEmplacementNom,
-                    onValueChange = { v ->
-                        viewModel.update { it.copy(newEmplacementNom = v) }
-                    },
-                    label = { Text("…ou créer un nouvel emplacement") },
-                    singleLine = true,
-                    enabled = connected,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (!connected) {
-                    NasRequiredHint("Hors ligne : créer un emplacement a besoin du NAS.")
-                }
-            }
 
             OutlinedTextField(
                 value = state.notes,
@@ -300,6 +287,17 @@ fun AddWineScreen(
         }
     }
 
+    if (showPicker) {
+        EmplacementPickerSheet(
+            onDismiss = { showPicker = false },
+            onPick = viewModel::selectPlace,
+            selectedEmplacementId = state.emplacementId,
+            initialZoneId = pickerZoneId ?: state.zoneId,
+            title = "Où ranger la bouteille ?",
+            onCreateZone = { showCreateZone = true },
+        )
+    }
+
     if (showCreateZone) {
         // From the wine form, a new zone is most often the parents' cellar:
         // pre-filled, one tap on "Créer" (everything stays editable).
@@ -309,7 +307,14 @@ fun AddWineScreen(
             initialSite = knownSites.firstOrNull() ?: Sites.PARENTS_SUGGESTION,
             busy = state.creatingZone,
             onConfirm = { nom, site ->
-                viewModel.createZone(nom, site) { showCreateZone = false }
+                viewModel.createZone(nom, site) { zoneId ->
+                    showCreateZone = false
+                    // Straight on to choosing / creating the emplacement in it.
+                    if (zoneId != null) {
+                        pickerZoneId = zoneId
+                        showPicker = true
+                    }
+                }
             },
             onDismiss = { showCreateZone = false },
         )

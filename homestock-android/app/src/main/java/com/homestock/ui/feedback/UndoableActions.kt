@@ -158,6 +158,87 @@ class UndoableActions @Inject constructor(
         withContext(Dispatchers.Main) { onUndone() }
     }
 
+    /**
+     * « Déplacer »: puts objet [localId] in emplacement [toEmplacementId]
+     * (offline-first save), then offers « Déplacé vers [destinationLabel] ·
+     * Annuler ». « Annuler » puts it back where it was, unless it has been
+     * moved again meanwhile. Runs in the application scope, so leaving the
+     * fiche right away neither cancels the move nor the undo.
+     *
+     * [destinationLabel] is what the user picked, e.g. "Garage › Établi".
+     * Call from the main thread (UI events).
+     */
+    fun moveObjet(localId: Long, toEmplacementId: Long, destinationLabel: String) {
+        scope.launch {
+            val row = try {
+                repository.getObjet(localId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (row == null || row.pendingDelete) {
+                messages.show("Déplacement impossible : objet introuvable.")
+                return@launch
+            }
+            val from = row.emplacementId
+            if (from == toEmplacementId) return@launch
+            val onNas = try {
+                repository.saveObjet(row.copy(emplacementId = toEmplacementId))
+                true
+            } catch (e: ObjetNotSyncedException) {
+                // Moved on this phone; pushed to the NAS on the next sync.
+                false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show(
+                    "Déplacement impossible : " +
+                        (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
+                    long = true,
+                )
+                return@launch
+            }
+            val shownAt = System.currentTimeMillis()
+            messages.show(
+                UiMessage(
+                    text = "Déplacé vers $destinationLabel" +
+                        if (onNas) "" else " (sur ce téléphone, envoi au NAS en attente)",
+                    actionLabel = "Annuler",
+                    durationMillis = UNDO_WINDOW_MS,
+                    onAction = { scope.launch { restoreEmplacement(localId, from, toEmplacementId) } },
+                    isActive = { System.currentTimeMillis() - shownAt < UNDO_SAFETY_TIMEOUT_MS },
+                ),
+            )
+        }
+    }
+
+    private suspend fun restoreEmplacement(localId: Long, from: Long, movedTo: Long) {
+        try {
+            val row = repository.getObjet(localId)
+            if (row == null || row.pendingDelete) {
+                messages.show("Annulation impossible : objet introuvable.")
+                return
+            }
+            // Moved again since (other phone, second move): leave it there.
+            if (row.emplacementId != movedTo) return
+            try {
+                repository.saveObjet(row.copy(emplacementId = from))
+                messages.show("Déplacement annulé")
+            } catch (e: ObjetNotSyncedException) {
+                messages.show(e.message ?: "Enregistré sur ce téléphone seulement.", long = true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            messages.show(
+                "Annulation impossible : " +
+                    (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
+                long = true,
+            )
+        }
+    }
+
     companion object {
         /** How long « Annuler » is offered (Android may lengthen it for TalkBack). */
         const val UNDO_WINDOW_MS = 5_000L
