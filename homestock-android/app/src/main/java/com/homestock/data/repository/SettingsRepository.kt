@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.homestock.data.remote.NasAddress
+import com.homestock.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -27,6 +28,10 @@ data class AppSettings(
     val debugMode: Boolean = false,
     /** Emplacement of the last bottles added (pre-fills the photo import). */
     val lastWineEmplacementId: Long? = null,
+    /** Paramètres > Apparence: follow the system (default), or force light / dark. */
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Material You: the phone's wallpaper colours (Android 12+). On by default. */
+    val dynamicColor: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -42,6 +47,8 @@ class SettingsRepository(private val context: Context) {
         val SETUP = booleanPreferencesKey("setup_completed")
         val DEBUG = booleanPreferencesKey("debug_mode")
         val LAST_WINE_EMPLACEMENT = longPreferencesKey("last_wine_emplacement")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -56,6 +63,8 @@ class SettingsRepository(private val context: Context) {
             setupCompleted = p[Keys.SETUP] ?: false,
             debugMode = p[Keys.DEBUG] ?: false,
             lastWineEmplacementId = p[Keys.LAST_WINE_EMPLACEMENT],
+            themeMode = ThemeMode.fromKey(p[Keys.THEME_MODE]),
+            dynamicColor = p[Keys.DYNAMIC_COLOR] ?: true,
         )
     }
 
@@ -91,5 +100,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLastWineEmplacement(emplacementId: Long) = context.dataStore.edit {
         it[Keys.LAST_WINE_EMPLACEMENT] = emplacementId
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) = context.dataStore.edit {
+        it[Keys.THEME_MODE] = mode.key
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.DYNAMIC_COLOR] = enabled
     }
 }

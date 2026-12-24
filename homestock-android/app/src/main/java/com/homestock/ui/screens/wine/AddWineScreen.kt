@@ -42,6 +42,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +59,8 @@ import com.homestock.ui.components.CameraCapture
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.CreateZoneDialog
 import com.homestock.ui.components.GalleryPickerButton
+import com.homestock.ui.components.LocalSyncStatus
+import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.ZoneSiteDropdown
 import com.homestock.ui.components.showWithSettingsAction
@@ -132,7 +136,7 @@ fun AddWineScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Ajouter une bouteille") },
+                title = { Text("Ajouter une bouteille", modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
@@ -248,6 +252,8 @@ fun AddWineScreen(
                 )
             }
             if (state.zoneId != null) {
+                // Created on the NAS: unavailable offline (a typed name is kept).
+                val connected = LocalSyncStatus.current.connected
                 OutlinedTextField(
                     value = state.newEmplacementNom,
                     onValueChange = { v ->
@@ -255,8 +261,12 @@ fun AddWineScreen(
                     },
                     label = { Text("…ou créer un nouvel emplacement") },
                     singleLine = true,
+                    enabled = connected,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (!connected) {
+                    NasRequiredHint("Hors ligne : créer un emplacement a besoin du NAS.")
+                }
             }
 
             OutlinedTextField(
@@ -267,6 +277,8 @@ fun AddWineScreen(
             )
 
             Text("Photo", fontWeight = FontWeight.SemiBold)
+            // Photos are stored on the NAS: greyed out offline.
+            val photoOnline = LocalSyncStatus.current.connected
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.uploading) {
                     Text("Envoi…", modifier = Modifier.padding(end = 8.dp))
@@ -276,12 +288,12 @@ fun AddWineScreen(
                 Spacer(Modifier.width(12.dp))
                 TextButton(
                     onClick = { capturingPhoto = true },
-                    enabled = !state.uploading,
+                    enabled = photoOnline && !state.uploading,
                 ) { Text("Caméra") }
                 Spacer(Modifier.width(4.dp))
                 GalleryPickerButton(
                     onBytes = viewModel::uploadPhoto,
-                    enabled = !state.uploading,
+                    enabled = photoOnline && !state.uploading,
                 )
                 if (!state.photoUrl.isNullOrBlank()) {
                     Spacer(Modifier.width(4.dp))
@@ -292,6 +304,9 @@ fun AddWineScreen(
                         ),
                     ) { Text("Retirer") }
                 }
+            }
+            if (!photoOnline) {
+                NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
             }
 
             Spacer(Modifier.padding(8.dp))

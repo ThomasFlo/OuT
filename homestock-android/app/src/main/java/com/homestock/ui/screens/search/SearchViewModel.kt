@@ -2,6 +2,7 @@ package com.homestock.ui.screens.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.homestock.data.local.EmplacementEntity
 import com.homestock.data.local.ObjetEntity
 import com.homestock.data.local.ZoneEntity
 import com.homestock.data.repository.HomeStockRepository
@@ -19,12 +20,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 import javax.inject.Inject
 
 sealed interface VoiceIntent {
@@ -69,11 +72,23 @@ class SearchViewModel @Inject constructor(
         .map { it.filter(ZoneEntity::actif) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val recent: StateFlow<List<ObjetEntity>> = repository.observeRecent(5)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Zones and emplacements by id, to say where the dashboard's objects are. */
+    private val places: Flow<Places> = combine(
+        repository.observeZones(),
+        repository.observeAllEmplacements(),
+    ) { zones, emplacements ->
+        Places(zones.associateBy { it.id }, emplacements.associateBy { it.id })
+    }
 
-    val expiringSoon: StateFlow<List<ObjetEntity>> = repository.observeExpiringSoon(7)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** "Récemment ajoutés", each with its zone / emplacement / site (local cache, works offline). */
+    val recent: StateFlow<List<SearchResult>> =
+        combine(repository.observeRecent(5), places) { objets, p -> objets.map(p::locate) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** "Bientôt périmés", located the same way. */
+    val expiringSoon: StateFlow<List<SearchResult>> =
+        combine(repository.observeExpiringSoon(7), places) { objets, p -> objets.map(p::locate) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         // Live search-as-you-type, debounced so a keystroke isn't an API call.
@@ -169,6 +184,19 @@ class SearchViewModel @Inject constructor(
 
     fun photoUrl(relative: String?): String? = repository.absolutePhotoUrl(relative)
 
+    /**
+     * Name pre-filled by « Ajouter « … » » when a search finds nothing: the
+     * query itself, minus the question words of a spoken "où est le
+     * marteau ?", with a capital first letter ("Marteau").
+     */
+    fun nameForAdd(query: String): String {
+        val trimmed = query.trim()
+        val lower = trimmed.lowercase()
+        val isQuestion = lower.startsWith("où ") || lower.startsWith("ou ")
+        val base = if (isQuestion) stripQuestionWords(trimmed) else trimmed.trimEnd('?', ' ')
+        return base.replaceFirstChar { it.titlecase(Locale.FRANCE) }
+    }
+
     override fun onCleared() {
         super.onCleared()
         tts.stop()
@@ -178,6 +206,25 @@ class SearchViewModel @Inject constructor(
         // Above this score we trust the top match enough to declare a winner
         // ("X est rangé à Y"). Below, we read the "I didn't find exactly X" line.
         const val CONFIDENT_SCORE = 0.55
+    }
+}
+
+/** Lookup tables turning a dashboard objet into a located [SearchResult]. */
+private class Places(
+    val zones: Map<Long, ZoneEntity>,
+    val emplacements: Map<Long, EmplacementEntity>,
+) {
+    fun locate(objet: ObjetEntity): SearchResult {
+        val emp = emplacements[objet.emplacementId]
+        val zone = emp?.let { zones[it.zoneId] }
+        return SearchResult(
+            objet = objet,
+            zoneNom = zone?.nom,
+            emplacementNom = emp?.nomEmplacement,
+            score = 0.0,
+            emplacementPhotoUrl = emp?.photoUrl,
+            zoneSite = zone?.site,
+        )
     }
 }
 

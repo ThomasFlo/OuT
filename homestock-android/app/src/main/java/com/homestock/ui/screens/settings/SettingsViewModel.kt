@@ -6,13 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.homestock.data.local.ZoneEntity
 import com.homestock.data.remote.NasAddress
-import com.homestock.data.remote.dto.AppVersionDto
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.data.repository.AppSettings
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.Sites
-import com.homestock.update.UpdateManager
+import com.homestock.domain.model.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 @HiltViewModel
@@ -27,22 +27,13 @@ class SettingsViewModel @Inject constructor(
     private val repository: HomeStockRepository,
     private val settingsRepository: SettingsRepository,
     private val gson: Gson,
-    private val updateManager: UpdateManager,
 ) : ViewModel() {
 
-    val appVersionName: String = updateManager.currentVersionName
-    val appVersionCode: Int = updateManager.currentVersionCode
-
-    private val _serverVersion = MutableStateFlow<AppVersionDto?>(null)
-    val serverVersion: StateFlow<AppVersionDto?> = _serverVersion.asStateFlow()
+    // The version / update part lives in the activity-scoped UpdateViewModel
+    // (shared with the Paramètres tab badge).
 
     init {
-        refreshServerVersion()
         viewModelScope.launch { runCatching { repository.refreshCategories() } }
-    }
-
-    fun refreshServerVersion() {
-        viewModelScope.launch { _serverVersion.value = updateManager.fetchServerVersion() }
     }
 
     val settings: StateFlow<AppSettings?> = settingsRepository.settings
@@ -56,6 +47,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _testResult = MutableStateFlow<Boolean?>(null)
     val testResult: StateFlow<Boolean?> = _testResult.asStateFlow()
+
+    private val _testing = MutableStateFlow(false)
+    val testing: StateFlow<Boolean> = _testing.asStateFlow()
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -80,7 +74,29 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun testConnection() {
-        viewModelScope.launch { _testResult.value = repository.testConnection() }
+        if (_testing.value) return
+        viewModelScope.launch {
+            _testing.value = true
+            _testResult.value = null
+            try {
+                // Bounded: the HTTP client's own timeouts are long.
+                _testResult.value = withTimeoutOrNull(NAS_TEST_TIMEOUT_MS) {
+                    repository.testConnection()
+                } ?: false
+            } finally {
+                _testing.value = false
+            }
+        }
+    }
+
+    fun nasAddress(): String = repository.nasAddress()
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDynamicColor(enabled) }
     }
 
     fun setCurrentUser(name: String) {
@@ -229,4 +245,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun clearMessage() { _message.value = null }
+
+    private companion object {
+        const val NAS_TEST_TIMEOUT_MS = 10_000L
+    }
 }

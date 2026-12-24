@@ -1,11 +1,18 @@
 package com.homestock.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +24,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
@@ -30,6 +39,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.homestock.ui.components.LocalSyncStatus
+import com.homestock.ui.components.SyncBanner
 import com.homestock.ui.components.SyncStatus
 import com.homestock.ui.navigation.BottomTab
 import com.homestock.ui.navigation.Routes
@@ -45,7 +55,8 @@ import com.homestock.ui.screens.wine.WineImportScreen
 import com.homestock.ui.screens.wine.WineScreen
 import com.homestock.ui.screens.zones.ZoneDetailScreen
 import com.homestock.ui.screens.zones.ZonesScreen
-import com.homestock.update.UpdateGate
+import com.homestock.update.UpdateViewModel
+import com.homestock.update.pendingVersion
 
 /**
  * @param voiceSearchRequested set by MainActivity when it was launched from
@@ -59,17 +70,16 @@ fun HomeStockRoot(
     viewModel: MainViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val current = settings ?: return // brief loading flash before DataStore emits
-
-    if (!current.setupCompleted) {
-        // A pending shortcut request is kept and honoured once setup is done.
-        SetupScreen()
-        return
+    // The theme's background behind everything (Setup has no Scaffold).
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        val current = settings
+        when {
+            current == null -> Unit // brief blank frame before DataStore emits
+            // A pending shortcut request is kept and honoured once setup is done.
+            !current.setupCompleted -> SetupScreen()
+            else -> MainScaffold(viewModel, voiceSearchRequested, onVoiceSearchHandled)
+        }
     }
-    MainScaffold(viewModel, voiceSearchRequested, onVoiceSearchHandled)
-    // Self-update prompt: silent if up to date, dialog otherwise. Placed
-    // OUTSIDE the scaffold so the dialog overlays whatever route is active.
-    UpdateGate()
 }
 
 /**
@@ -89,6 +99,12 @@ private fun MainScaffold(
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
+    // Activity-scoped (this composable is outside the NavHost): one update
+    // state for the Settings tab badge and the Settings card. It checks the
+    // NAS once, silently: no dialog at launch.
+    val updateViewModel: UpdateViewModel = hiltViewModel()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val updatePending = updateState.pendingVersion != null
     val connected by viewModel.connected.collectAsStateWithLifecycle()
     val pendingSync by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
@@ -151,7 +167,23 @@ private fun MainScaffold(
                                         restoreState = true
                                     }
                                 },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                // The label is always shown: the icon itself
+                                // stays silent for TalkBack (no "Zones, Zones").
+                                icon = {
+                                    if (tab == BottomTab.SETTINGS && updatePending) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    Modifier.semantics {
+                                                        contentDescription = "Mise à jour disponible"
+                                                    },
+                                                )
+                                            },
+                                        ) { Icon(tab.icon, contentDescription = null) }
+                                    } else {
+                                        Icon(tab.icon, contentDescription = null)
+                                    }
+                                },
                                 label = { Text(tab.label) },
                             )
                         }
@@ -159,133 +191,141 @@ private fun MainScaffold(
                 }
             },
         ) { padding ->
-            NavHost(
-                navController = navController,
-                startDestination = Routes.SEARCH,
-                modifier = Modifier.padding(padding),
+            // consumeWindowInsets: the screens' own top bars must not add the
+            // status bar height a second time.
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding),
             ) {
-                composable(Routes.SEARCH) {
-                    SearchScreen(
-                        connected = connected,
-                        onObjet = { navController.navigate(Routes.objetDetail(it)) },
-                        onZone = { navController.navigate(Routes.zoneDetail(it)) },
-                        onAdd = { navController.navigate(Routes.ADD) },
-                        onAddVoice = { nom, zoneId, emp, qty ->
-                            navController.navigate(Routes.addPrefill(nom, zoneId, emp, qty))
-                        },
-                        onRetrySync = retrySync,
-                        startVoice = voiceStartPending,
-                        onVoiceStartConsumed = { voiceStartPending = false },
-                    )
-                }
-                composable(Routes.ZONES) {
-                    ZonesScreen(
-                        connected = connected,
-                        onZone = { navController.navigate(Routes.zoneDetail(it)) },
-                        onWine = { navController.navigate(Routes.WINE) },
-                    )
-                }
-                composable(Routes.CATEGORIES) {
-                    CategoriesScreen(
-                        onCategory = { navController.navigate(Routes.categoryDetail(it)) },
-                        onWine = { navController.navigate(Routes.WINE) },
-                    )
-                }
-                composable(Routes.SETTINGS) { SettingsScreen() }
+                // One app-level offline / pending-changes strip, only when needed.
+                SyncBanner(syncStatus)
+                NavHost(
+                    navController = navController,
+                    startDestination = Routes.SEARCH,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    composable(Routes.SEARCH) {
+                        SearchScreen(
+                            onObjet = { navController.navigate(Routes.objetDetail(it)) },
+                            onZone = { navController.navigate(Routes.zoneDetail(it)) },
+                            onAdd = { navController.navigate(Routes.ADD) },
+                            onAddNamed = { nom -> navController.navigate(Routes.addPrefill(nom = nom)) },
+                            onAddVoice = { nom, zoneId, emp, qty ->
+                                navController.navigate(Routes.addPrefill(nom, zoneId, emp, qty))
+                            },
+                            startVoice = voiceStartPending,
+                            onVoiceStartConsumed = { voiceStartPending = false },
+                        )
+                    }
+                    composable(Routes.ZONES) {
+                        ZonesScreen(
+                            onZone = { navController.navigate(Routes.zoneDetail(it)) },
+                            onWine = { navController.navigate(Routes.WINE) },
+                        )
+                    }
+                    composable(Routes.CATEGORIES) {
+                        CategoriesScreen(
+                            onCategory = { navController.navigate(Routes.categoryDetail(it)) },
+                            onWine = { navController.navigate(Routes.WINE) },
+                        )
+                    }
+                    composable(Routes.SETTINGS) { SettingsScreen(updateViewModel = updateViewModel) }
 
-                composable(
-                    route = Routes.ADD_PATTERN,
-                    arguments = listOf(
-                        navArgument("nom") { type = NavType.StringType; nullable = true; defaultValue = null },
-                        navArgument("zoneId") { type = NavType.StringType; nullable = true; defaultValue = null },
-                        navArgument("emp") { type = NavType.StringType; nullable = true; defaultValue = null },
-                        navArgument("qty") { type = NavType.StringType; nullable = true; defaultValue = null },
-                        navArgument("empId") { type = NavType.StringType; nullable = true; defaultValue = null },
-                    ),
-                ) { entry ->
-                    AddObjetScreen(onDone = { navController.popIfCurrent(entry) })
-                }
-                composable(Routes.ZONE_DETAIL) { entry ->
-                    ZoneDetailScreen(
-                        onBack = { navController.popIfCurrent(entry) },
-                        onObjet = { navController.navigate(Routes.objetDetail(it)) },
-                        onAddHere = { zoneId, emplacementId ->
-                            navController.navigate(
-                                Routes.addPrefill(zoneId = zoneId, emplacementId = emplacementId),
-                            )
-                        },
-                        connected = connected,
-                    )
-                }
-                composable(Routes.CATEGORY_DETAIL) { entry ->
-                    CategoryDetailScreen(
-                        onBack = { navController.popIfCurrent(entry) },
-                        onObjet = { navController.navigate(Routes.objetDetail(it)) },
-                        connected = connected,
-                    )
-                }
-                composable(Routes.OBJET_DETAIL) { entry ->
-                    ObjetDetailScreen(
-                        onBack = { navController.popIfCurrent(entry) },
-                        onEdit = { navController.navigate(Routes.editObjet(it)) },
-                        onZone = { navController.navigate(Routes.zoneDetail(it)) },
-                        onCategory = { navController.navigate(Routes.categoryDetail(it)) },
-                        connected = connected,
-                    )
-                }
-                composable(Routes.OBJET_EDIT) { entry ->
-                    // Reuses the add stepper in edit mode (localId nav arg).
-                    AddObjetScreen(
-                        onDone = { navController.popIfCurrent(entry) },
-                        onDeleted = {
-                            // The fiche underneath shows a now-deleted object:
-                            // pop it together with the editor, back to the list.
-                            if (navController.currentBackStackEntry === entry) {
-                                val popped = navController.popBackStack(
-                                    Routes.OBJET_DETAIL,
-                                    inclusive = true,
+                    composable(
+                        route = Routes.ADD_PATTERN,
+                        arguments = listOf(
+                            navArgument("nom") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("zoneId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("emp") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("qty") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("empId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        ),
+                    ) { entry ->
+                        AddObjetScreen(onDone = { navController.popIfCurrent(entry) })
+                    }
+                    composable(Routes.ZONE_DETAIL) { entry ->
+                        ZoneDetailScreen(
+                            onBack = { navController.popIfCurrent(entry) },
+                            onObjet = { navController.navigate(Routes.objetDetail(it)) },
+                            onAddHere = { zoneId, emplacementId ->
+                                navController.navigate(
+                                    Routes.addPrefill(zoneId = zoneId, emplacementId = emplacementId),
                                 )
-                                if (!popped) navController.popBackStack()
-                            }
-                        },
-                    )
-                }
-                composable(Routes.WINE) { entry ->
-                    // Left by the photo import: "4 bouteilles ajoutées".
-                    val importMessage by entry.savedStateHandle
-                        .getStateFlow<String?>(Routes.WINE_IMPORT_RESULT, null)
-                        .collectAsStateWithLifecycle()
-                    WineScreen(
-                        onBack = { navController.popIfCurrent(entry) },
-                        onObjet = { navController.navigate(Routes.objetDetail(it)) },
-                        onAddBottle = { navController.navigate(Routes.ADD_WINE) },
-                        onImportPhoto = { source -> navController.navigate(Routes.wineImport(source.arg)) },
-                        importMessage = importMessage,
-                        onImportMessageShown = {
-                            entry.savedStateHandle.set<String?>(Routes.WINE_IMPORT_RESULT, null)
-                        },
-                        connected = connected,
-                    )
-                }
-                composable(Routes.ADD_WINE) { entry ->
-                    AddWineScreen(onDone = { navController.popIfCurrent(entry) })
-                }
-                composable(
-                    Routes.WINE_IMPORT_PATTERN,
-                    arguments = listOf(
-                        navArgument("source") { type = NavType.StringType; nullable = true; defaultValue = null },
-                    ),
-                ) { entry ->
-                    WineImportScreen(
-                        onBack = { navController.popIfCurrent(entry) },
-                        onDone = { message ->
-                            if (navController.currentBackStackEntry === entry) {
-                                navController.previousBackStackEntry?.savedStateHandle
-                                    ?.set(Routes.WINE_IMPORT_RESULT, message)
-                            }
-                            navController.popIfCurrent(entry)
-                        },
-                    )
+                            },
+                            connected = connected,
+                        )
+                    }
+                    composable(Routes.CATEGORY_DETAIL) { entry ->
+                        CategoryDetailScreen(
+                            onBack = { navController.popIfCurrent(entry) },
+                            onObjet = { navController.navigate(Routes.objetDetail(it)) },
+                        )
+                    }
+                    composable(Routes.OBJET_DETAIL) { entry ->
+                        ObjetDetailScreen(
+                            onBack = { navController.popIfCurrent(entry) },
+                            onEdit = { navController.navigate(Routes.editObjet(it)) },
+                            onZone = { navController.navigate(Routes.zoneDetail(it)) },
+                            onCategory = { navController.navigate(Routes.categoryDetail(it)) },
+                            connected = connected,
+                        )
+                    }
+                    composable(Routes.OBJET_EDIT) { entry ->
+                        // Reuses the add stepper in edit mode (localId nav arg).
+                        AddObjetScreen(
+                            onDone = { navController.popIfCurrent(entry) },
+                            onDeleted = {
+                                // The fiche underneath shows a now-deleted object:
+                                // pop it together with the editor, back to the list.
+                                if (navController.currentBackStackEntry === entry) {
+                                    val popped = navController.popBackStack(
+                                        Routes.OBJET_DETAIL,
+                                        inclusive = true,
+                                    )
+                                    if (!popped) navController.popBackStack()
+                                }
+                            },
+                        )
+                    }
+                    composable(Routes.WINE) { entry ->
+                        // Left by the photo import: "4 bouteilles ajoutées".
+                        val importMessage by entry.savedStateHandle
+                            .getStateFlow<String?>(Routes.WINE_IMPORT_RESULT, null)
+                            .collectAsStateWithLifecycle()
+                        WineScreen(
+                            onBack = { navController.popIfCurrent(entry) },
+                            onObjet = { navController.navigate(Routes.objetDetail(it)) },
+                            onAddBottle = { navController.navigate(Routes.ADD_WINE) },
+                            onImportPhoto = { source -> navController.navigate(Routes.wineImport(source.arg)) },
+                            importMessage = importMessage,
+                            onImportMessageShown = {
+                                entry.savedStateHandle.set<String?>(Routes.WINE_IMPORT_RESULT, null)
+                            },
+                            connected = connected,
+                        )
+                    }
+                    composable(Routes.ADD_WINE) { entry ->
+                        AddWineScreen(onDone = { navController.popIfCurrent(entry) })
+                    }
+                    composable(
+                        Routes.WINE_IMPORT_PATTERN,
+                        arguments = listOf(
+                            navArgument("source") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        ),
+                    ) { entry ->
+                        WineImportScreen(
+                            onBack = { navController.popIfCurrent(entry) },
+                            onDone = { message ->
+                                if (navController.currentBackStackEntry === entry) {
+                                    navController.previousBackStackEntry?.savedStateHandle
+                                        ?.set(Routes.WINE_IMPORT_RESULT, message)
+                                }
+                                navController.popIfCurrent(entry)
+                            },
+                        )
+                    }
                 }
             }
         }

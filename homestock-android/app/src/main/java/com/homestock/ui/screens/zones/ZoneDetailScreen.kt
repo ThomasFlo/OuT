@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +68,7 @@ import com.homestock.ui.components.CameraCapture
 import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.ObjetResultCard
 import com.homestock.ui.components.PhotoThumbnail
-import com.homestock.ui.components.SyncStatusChip
+import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.showWithSettingsAction
 import com.homestock.util.matchesAllTerms
 import kotlinx.coroutines.launch
@@ -151,13 +153,19 @@ fun ZoneDetailScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(zoneNom, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        zoneNom,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
-                actions = { SyncStatusChip(Modifier.padding(end = 12.dp), connected = connected) },
             )
         },
         floatingActionButton = {
@@ -228,13 +236,25 @@ fun ZoneDetailScreen(
                         "Emplacements",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                     )
-                    TextButton(onClick = { viewModel.startCreateEmplacement() }) {
+                    // Emplacements are created on the NAS: not offline.
+                    TextButton(
+                        onClick = { viewModel.startCreateEmplacement() },
+                        enabled = connected,
+                    ) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
                         Text("Nouveau")
                     }
+                }
+                if (!connected) {
+                    NasRequiredHint(
+                        "Hors ligne : créer ou modifier un emplacement a besoin du NAS.",
+                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
                 }
             }
             items(emplacements) { emp ->
@@ -299,7 +319,9 @@ fun ZoneDetailScreen(
                             name,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() },
                         )
                         TextButton(onClick = { onAddHere(viewModel.zoneId, empId) }) {
                             Icon(Icons.Filled.Add, contentDescription = null)
@@ -334,6 +356,7 @@ fun ZoneDetailScreen(
             onGalleryBytes = { bytes -> viewModel.uploadDraftPhoto(bytes) },
             onRemovePhoto = { viewModel.removeDraftPhoto() },
             onSave = { viewModel.saveDraft() },
+            connected = connected,
             onDelete = {
                 // Switch to the delete flow for the persisted emplacement.
                 emplacements.firstOrNull { it.id == d.id }?.let { confirmDeleteEmp = it }
@@ -380,6 +403,8 @@ private fun EmplacementDraftDialog(
     onSave: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    /** Saving goes to the NAS: disabled (with the reason) while offline. */
+    connected: Boolean = true,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -435,10 +460,16 @@ private fun EmplacementDraftDialog(
                         }
                     }
                 }
+                if (!connected) {
+                    NasRequiredHint("Hors ligne : l'enregistrement a besoin du NAS. Réessayez une fois connecté.")
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = draft.nom.isNotBlank() && !draft.uploading, onClick = onSave) {
+            TextButton(
+                enabled = connected && draft.nom.isNotBlank() && !draft.uploading,
+                onClick = onSave,
+            ) {
                 Text("Enregistrer")
             }
         },

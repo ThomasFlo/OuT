@@ -61,6 +61,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,6 +78,8 @@ import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.CameraCapture
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.CreateZoneDialog
+import com.homestock.ui.components.LocalSyncStatus
+import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.ZoneSiteDropdown
@@ -111,6 +115,8 @@ fun WineImportScreen(
     var editingKey by remember { mutableStateOf<Int?>(null) }
     var showCreateZone by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    // The labels are read on the NAS: no scan while it is unreachable.
+    val connected = LocalSyncStatus.current.connected
 
     val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
         if (!granted) {
@@ -129,9 +135,12 @@ fun WineImportScreen(
         maxDim = SCAN_MAX_DIM,
     )
 
-    // Opened from the list's "Caméra" / "Galerie" choice: go straight there.
+    // Opened from the list's "Caméra" / "Galerie" choice: go straight there
+    // (not offline: the photo could not be read; the pick step says why).
     LaunchedEffect(Unit) {
-        when (viewModel.consumeAutoSource()) {
+        val source = viewModel.consumeAutoSource()
+        if (!connected) return@LaunchedEffect
+        when (source) {
             WineImportSource.CAMERA.arg -> capturing = true
             WineImportSource.GALLERY.arg -> pickFromGallery()
             else -> Unit
@@ -169,7 +178,7 @@ fun WineImportScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Importer depuis une photo") },
+                title = { Text("Importer depuis une photo", modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     IconButton(onClick = { requestBack() }, enabled = state.step != ImportStep.SAVING) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
@@ -199,6 +208,7 @@ fun WineImportScreen(
         when (state.step) {
             ImportStep.PICK -> PickStep(
                 error = state.error,
+                connected = connected,
                 onCamera = { viewModel.clearError(); capturing = true },
                 onGallery = { viewModel.clearError(); pickFromGallery() },
                 modifier = Modifier.padding(padding),
@@ -272,6 +282,7 @@ fun WineImportScreen(
 @Composable
 private fun PickStep(
     error: String?,
+    connected: Boolean,
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     modifier: Modifier = Modifier,
@@ -301,12 +312,18 @@ private fun PickStep(
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }
-        Button(onClick = onCamera, modifier = Modifier.fillMaxWidth()) {
+        if (!connected) {
+            NasRequiredHint(
+                "Hors ligne : la lecture des étiquettes se fait sur le NAS. " +
+                    "Réessayez une fois connecté.",
+            )
+        }
+        Button(onClick = onCamera, enabled = connected, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.PhotoCamera, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Prendre une photo")
         }
-        OutlinedButton(onClick = onGallery, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = onGallery, enabled = connected, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Filled.Image, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Choisir dans la galerie")
@@ -635,6 +652,7 @@ private fun DestinationPickers(
             )
         }
         if (state.zoneId != null) {
+            val connected = LocalSyncStatus.current.connected
             OutlinedTextField(
                 value = state.newEmplacementNom,
                 onValueChange = { v ->
@@ -644,9 +662,12 @@ private fun DestinationPickers(
                 },
                 label = { Text("…ou créer un nouvel emplacement") },
                 singleLine = true,
-                enabled = enabled,
+                enabled = enabled && connected,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (!connected) {
+                NasRequiredHint("Hors ligne : créer un emplacement a besoin du NAS.")
+            }
         }
     }
 }

@@ -17,6 +17,8 @@ data class CategoryObjet(
     val zoneNom: String?,
     val emplacementNom: String?,
     val emplacementPhotoUrl: String? = null,
+    /** Site of the zone (null = home), shown as a badge on the card. */
+    val zoneSite: String? = null,
 )
 
 @HiltViewModel
@@ -46,11 +48,13 @@ class CategoryDetailViewModel @Inject constructor(
         val zoneById = zones.associateBy { it.id }
         objets.map { o ->
             val emp = empById[o.emplacementId]
+            val zone = emp?.let { zoneById[it.zoneId] }
             CategoryObjet(
                 o,
-                emp?.let { zoneById[it.zoneId]?.nom },
+                zone?.nom,
                 emp?.nomEmplacement,
                 emp?.photoUrl,
+                zone?.site,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)

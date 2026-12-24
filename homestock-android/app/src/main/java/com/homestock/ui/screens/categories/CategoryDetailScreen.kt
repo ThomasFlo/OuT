@@ -23,20 +23,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.ui.components.ObjetResultCard
-import com.homestock.ui.components.SyncStatusChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryDetailScreen(
     onBack: () -> Unit,
     onObjet: (Long) -> Unit,
-    connected: Boolean = true,
     viewModel: CategoryDetailViewModel = hiltViewModel(),
 ) {
     val objets by viewModel.objets.collectAsStateWithLifecycle()
@@ -45,14 +45,18 @@ fun CategoryDetailScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(viewModel.categorie, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        viewModel.categorie,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
-                actions = { SyncStatusChip(Modifier.padding(end = 12.dp), connected = connected) },
             )
         },
     ) { padding ->
@@ -76,6 +80,7 @@ fun CategoryDetailScreen(
                         etat = item.objet.etat,
                         dateExpiration = item.objet.dateExpiration,
                         emplacementPhotoUrl = viewModel.photoUrl(item.emplacementPhotoUrl),
+                        zoneSite = item.zoneSite,
                         onClick = { onObjet(item.objet.localId) },
                     )
                 }

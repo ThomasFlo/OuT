@@ -1,5 +1,10 @@
 package com.homestock.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,22 +22,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,16 +52,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.homestock.ui.theme.ErrorRed
-import com.homestock.ui.theme.SuccessGreen
-import com.homestock.ui.theme.WarningOrange
+import com.homestock.domain.model.Sites
+import com.homestock.ui.theme.extendedColors
+import kotlinx.coroutines.delay
 
 /** Returns a callback that fires a confirmation haptic, for important actions. */
 @Composable
@@ -62,23 +72,10 @@ fun rememberConfirmHaptic(): () -> Unit {
     return remember(haptic) { { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } }
 }
 
-@Composable
-fun ConnectionDot(connected: Boolean, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(12.dp)
-            .clip(CircleShape)
-            .background(if (connected) SuccessGreen else ErrorRed)
-            .semantics {
-                contentDescription = if (connected) "Connecté au serveur" else "Hors ligne"
-            },
-    )
-}
-
 /**
  * App-wide sync state, provided once by the root scaffold (see HomeStockRoot)
- * so every screen header can show it without threading extra parameters
- * through the navigation graph.
+ * so any screen can read it (e.g. to disable an action that needs the NAS)
+ * without threading extra parameters through the navigation graph.
  */
 @Immutable
 data class SyncStatus(
@@ -90,78 +87,151 @@ data class SyncStatus(
 
 val LocalSyncStatus = compositionLocalOf { SyncStatus() }
 
+/** How long a problem must last before [SyncBanner] shows it (start-up, quick saves). */
+private const val SYNC_BANNER_DELAY_MS = 2_500L
+
 /**
- * Replaces the old 12 dp [ConnectionDot]: when everything is in sync it stays
- * a discreet green dot; otherwise it becomes a tappable chip spelling out the
- * problem ("Hors ligne", "Synchro en attente : N") with a retry action.
+ * One discreet strip shown at app level (under the status bar, above the
+ * screen's own header) only while the NAS is unreachable or local changes
+ * are waiting: « Hors ligne · 2 modifications en attente · Réessayer ».
+ * Nothing at all when everything is in sync. A problem must last a moment
+ * before it appears, so the realtime link connecting at start-up or a save
+ * being pushed does not flash it.
  */
 @Composable
-fun SyncStatusChip(
-    modifier: Modifier = Modifier,
-    connected: Boolean = LocalSyncStatus.current.connected,
-    onRetry: () -> Unit = LocalSyncStatus.current.onRetry,
-) {
-    val status = LocalSyncStatus.current
+fun SyncBanner(status: SyncStatus, modifier: Modifier = Modifier) {
     val pending = status.pendingCount
-    if (connected && pending == 0 && !status.syncing) {
-        ConnectionDot(connected = true, modifier = modifier)
-        return
-    }
-    val label = when {
-        status.syncing -> "Synchro…"
-        !connected && pending > 0 -> "Hors ligne · $pending en attente"
-        !connected -> "Hors ligne"
-        else -> "Synchro en attente : $pending"
-    }
-    val description = buildString {
-        append(if (connected) "Connecté au serveur" else "Hors ligne")
-        if (pending > 0) {
-            append(", $pending modification")
-            if (pending > 1) append("s")
-            append(" en attente de synchronisation")
+    val problem = !status.connected || pending > 0
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(problem) {
+        if (problem) {
+            delay(SYNC_BANNER_DELAY_MS)
+            shown = true
+        } else {
+            shown = false
         }
-        append(if (status.syncing) ". Synchronisation en cours." else ". Toucher pour réessayer.")
     }
-    val offline = !connected
-    val containerColor = if (offline) MaterialTheme.colorScheme.errorContainer
-    else MaterialTheme.colorScheme.secondaryContainer
-    val contentColor = if (offline) MaterialTheme.colorScheme.onErrorContainer
-    else MaterialTheme.colorScheme.onSecondaryContainer
-    AssistChip(
-        onClick = onRetry,
-        enabled = !status.syncing,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            if (status.syncing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(AssistChipDefaults.IconSize),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Icon(
-                    if (offline) Icons.Filled.CloudOff else Icons.Filled.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(AssistChipDefaults.IconSize),
-                )
-            }
-        },
-        trailingIcon = {
-            if (!status.syncing) {
+    AnimatedVisibility(
+        visible = shown && problem,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+        modifier = modifier,
+    ) {
+        val pendingText = when (pending) {
+            0 -> null
+            1 -> "1 modification en attente"
+            else -> "$pending modifications en attente"
+        }
+        val message = when {
+            status.syncing -> "Synchronisation…"
+            !status.connected && pendingText != null -> "Hors ligne · $pendingText"
+            !status.connected -> "Hors ligne"
+            else -> pendingText.orEmpty()
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(start = 16.dp, end = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (status.syncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current,
+                    )
+                } else {
+                    Icon(
+                        if (status.connected) Icons.Filled.CloudUpload else Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
                 Text(
-                    "Réessayer",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 8.dp),
                 )
+                TextButton(
+                    onClick = status.onRetry,
+                    enabled = !status.syncing,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                ) { Text("Réessayer") }
             }
-        },
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = containerColor,
-            labelColor = contentColor,
-            leadingIconContentColor = contentColor,
-            trailingIconContentColor = contentColor,
-        ),
-        modifier = modifier.semantics { contentDescription = description },
-    )
+        }
+    }
+}
+
+/**
+ * Why an action is greyed out while the NAS is unreachable, shown right
+ * under (or next to) the disabled control, e.g.
+ * « Hors ligne : l'analyse a besoin du NAS. ».
+ */
+@Composable
+fun NasRequiredHint(text: String, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Icons.Filled.CloudOff,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Header of a collapsible section (« Avancé ») : the whole row toggles it,
+ * a chevron shows the state, TalkBack hears a heading with its state.
+ */
+@Composable
+fun ExpandableSectionHeader(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(
+                onClickLabel = if (expanded) "Réduire" else "Développer",
+                onClick = onToggle,
+            )
+            .semantics(mergeDescendants = true) {
+                heading()
+                stateDescription = if (expanded) "Développé" else "Réduit"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = null,
+        )
+    }
 }
 
 /**
@@ -237,33 +307,45 @@ fun expirationStatus(dateExpiration: Long?, withinDays: Int = 7): ExpirationStat
     }
 }
 
+/**
+ * "Périmé" / "Bientôt périmé" pill. Theme container/on-container pairs
+ * (≥ 7:1) instead of white on orange, and the label carries the meaning.
+ */
 @Composable
 fun ExpirationBadge(status: ExpirationStatus) {
-    if (status == ExpirationStatus.NONE) return
-    val (label, color) = when (status) {
-        ExpirationStatus.EXPIRED -> "Périmé" to ErrorRed
-        ExpirationStatus.SOON -> "Bientôt périmé" to WarningOrange
+    val (label, container, content) = when (status) {
+        ExpirationStatus.EXPIRED -> Triple(
+            "Périmé",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+        ExpirationStatus.SOON -> Triple(
+            "Bientôt périmé",
+            MaterialTheme.extendedColors.warningContainer,
+            MaterialTheme.extendedColors.onWarningContainer,
+        )
         ExpirationStatus.NONE -> return
     }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = container,
+        contentColor = content,
     ) {
         Text(
             label,
-            fontSize = 11.sp,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }
 
 /**
- * Search result / object list row. The full location is shown FIRST and LARGE,
- * because finding "where is X" is the primary use case. The thumbnail prefers
- * the emplacement photo (where the object lives) over the object's own photo.
+ * Search result / object list row: the object's name as the title, then
+ * WHERE it is on a clear line of its own ("Garage › Étagère 2", with the
+ * site badge when it is not at home), then category / quantity. The
+ * thumbnail prefers the emplacement photo (where the object lives) over the
+ * object's own photo.
  */
 @Composable
 fun ObjetResultCard(
@@ -285,6 +367,8 @@ fun ObjetResultCard(
 ) {
     val thumbnail = emplacementPhotoUrl?.takeIf { it.isNotBlank() } ?: photoUrl
     val expStatus = expirationStatus(dateExpiration)
+    val zone = zoneNom?.takeIf { it.isNotBlank() }
+    val emp = emplacementNom?.takeIf { it.isNotBlank() }
     Card(
         onClick = onClick,
         modifier = Modifier
@@ -302,40 +386,48 @@ fun ObjetResultCard(
             // the thumbnail should follow that rather than open the viewer.
             PhotoThumbnail(thumbnail, size = 64, enlargeable = false)
             if (!thumbnail.isNullOrBlank()) Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                // Another house first: "where" starts with "at my parents'".
-                if (!zoneSite.isNullOrBlank()) {
-                    SiteBadge(zoneSite, Modifier.padding(bottom = 4.dp))
-                }
-                // Location, prominent.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.Place,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = buildString {
-                            append(zoneNom ?: "—")
-                            if (!emplacementNom.isNullOrBlank()) append("  →  $emplacementNom")
-                        },
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                Spacer(Modifier.padding(top = 4.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = nom,
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (expStatus != ExpirationStatus.NONE) {
                         Spacer(Modifier.width(8.dp))
                         ExpirationBadge(expStatus)
                     }
+                }
+                // Where it is: the answer to "où est… ?".
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.Place,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    val location = listOfNotNull(zone, emp)
+                    Text(
+                        text = if (location.isEmpty()) "Emplacement inconnu" else location.joinToString(" › "),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = if (location.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics {
+                            // "›" is read out oddly by TalkBack.
+                            contentDescription = if (location.isEmpty()) {
+                                "Emplacement inconnu"
+                            } else {
+                                "Rangé dans " + location.joinToString(", ")
+                            }
+                        },
+                    )
+                }
+                // Another house: "Chez mes parents".
+                if (!Sites.isHome(zoneSite)) {
+                    SiteBadge(zoneSite, Modifier.padding(top = 2.dp))
                 }
                 Text(
                     text = buildString {
@@ -349,8 +441,8 @@ fun ObjetResultCard(
                 if (showScore && score != null) {
                     Text(
                         text = "score ${"%.2f".format(score)}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -365,7 +457,9 @@ fun SectionHeader(title: String) {
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics { heading() },
     )
 }
 

@@ -13,24 +13,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,12 +58,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -70,6 +82,10 @@ import com.homestock.data.local.ZoneEntity
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.domain.model.Sites
+import com.homestock.domain.model.ThemeMode
+import com.homestock.ui.components.ExpandableSectionHeader
+import com.homestock.ui.components.LocalSyncStatus
+import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.ReorderableColumn
 import com.homestock.ui.components.SitePicker
 import com.homestock.ui.components.ZONE_COLORS
@@ -78,18 +94,37 @@ import com.homestock.ui.components.needsNotificationPermission
 import com.homestock.ui.components.parseColor
 import com.homestock.ui.components.showWithSettingsAction
 import com.homestock.ui.components.zoneColorLabel
+import com.homestock.ui.theme.supportsDynamicColor
+import com.homestock.update.UpdateCard
+import com.homestock.update.UpdateViewModel
+import com.homestock.update.VersionSection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Paramètres. Everyday items first (mise à jour, profil, apparence,
+ * notifications, voix, zones, catégories, version); the technical ones
+ * (adresse du NAS, mode debug, export / import) sit in a collapsed
+ * « Avancé » section at the bottom.
+ *
+ * @param updateViewModel the activity-scoped one (see HomeStockRoot), so the
+ *   card here and the badge on the tab show the same state.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    updateViewModel: UpdateViewModel,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val testResult by viewModel.testResult.collectAsStateWithLifecycle()
+    val testing by viewModel.testing.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val connected = LocalSyncStatus.current.connected
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -139,6 +174,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
     var newCategory by remember { mutableStateOf("") }
     var editingCategory by remember { mutableStateOf<CategoryDto?>(null) }
     var confirmDeleteCategory by remember { mutableStateOf<CategoryDto?>(null) }
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(message) {
         message?.let {
@@ -202,32 +238,20 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Paramètres", style = MaterialTheme.typography.headlineMedium)
-
-        Text("Serveur NAS", fontWeight = FontWeight.SemiBold)
-        OutlinedTextField(
-            value = host, onValueChange = { host = it },
-            label = { Text("Adresse IP") }, modifier = Modifier.fillMaxWidth(),
+        Text(
+            "Paramètres",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.semantics { heading() },
         )
-        OutlinedTextField(
-            value = port, onValueChange = { port = it.filter(Char::isDigit) },
-            label = { Text("Port") }, modifier = Modifier.fillMaxWidth(),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = {
-                viewModel.saveNas(host, port.toIntOrNull() ?: 8080)
-            }) { Text("Enregistrer") }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = viewModel::testConnection) { Text("Tester") }
-            Spacer(Modifier.width(8.dp))
-            testResult?.let {
-                Text(if (it) "✓" else "✗", color = if (it) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
-            }
-        }
 
-        HorizontalDivider()
-        Text("Profil courant", fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // « Installer la mise à jour (version X) » when the NAS has one.
+        UpdateCard(updateViewModel)
+
+        SettingsSectionTitle("Profil courant")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             listOf(current.user1, current.user2).filter { it.isNotBlank() }.forEach { name ->
                 if (current.currentUser == name) {
                     Button(onClick = { viewModel.setCurrentUser(name) }) { Text(name) }
@@ -238,32 +262,35 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         }
 
         HorizontalDivider()
-        Text("Reconnaissance vocale", fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("fr-FR" to "Français", "en-US" to "English").forEach { (code, label) ->
-                if (current.voiceLanguage == code) {
-                    Button(onClick = { viewModel.setVoiceLanguage(code) }) { Text(label) }
-                } else {
-                    OutlinedButton(onClick = { viewModel.setVoiceLanguage(code) }) { Text(label) }
-                }
-            }
-        }
+        SettingsSectionTitle("Apparence")
+        ThemeModeSelector(selected = current.themeMode, onSelect = viewModel::setThemeMode)
+        SwitchRow(
+            title = "Couleurs du téléphone (Material You)",
+            subtitle = if (supportsDynamicColor) {
+                "Reprend les couleurs de votre fond d'écran."
+            } else {
+                "Disponible à partir d'Android 12."
+            },
+            checked = current.dynamicColor && supportsDynamicColor,
+            enabled = supportsDynamicColor,
+            onCheckedChange = viewModel::setDynamicColor,
+        )
 
         HorizontalDivider()
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Notifications d'expiration", Modifier.weight(1f))
-            Switch(
-                checked = current.notificationsEnabled,
-                onCheckedChange = { enabled ->
-                    if (enabled && needsNotificationPermission(context)) {
-                        // Saved as enabled only once Android grants it.
-                        requestNotificationPermission()
-                    } else {
-                        viewModel.setNotificationsEnabled(enabled)
-                    }
-                },
-            )
-        }
+        SettingsSectionTitle("Notifications")
+        SwitchRow(
+            title = "Notifications d'expiration",
+            subtitle = "Prévient quand un produit arrive à sa date limite.",
+            checked = current.notificationsEnabled,
+            onCheckedChange = { enabled ->
+                if (enabled && needsNotificationPermission(context)) {
+                    // Saved as enabled only once Android grants it.
+                    requestNotificationPermission()
+                } else {
+                    viewModel.setNotificationsEnabled(enabled)
+                }
+            },
+        )
         if (current.notificationsEnabled && notifPermissionMissing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -275,16 +302,24 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                 TextButton(onClick = { requestNotificationPermission() }) { Text("Autoriser") }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Mode debug (scores de recherche)", Modifier.weight(1f))
-            Switch(
-                checked = current.debugMode,
-                onCheckedChange = viewModel::setDebugMode,
-            )
+
+        HorizontalDivider()
+        SettingsSectionTitle("Reconnaissance vocale")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf("fr-FR" to "Français", "en-US" to "English").forEach { (code, label) ->
+                if (current.voiceLanguage == code) {
+                    Button(onClick = { viewModel.setVoiceLanguage(code) }) { Text(label) }
+                } else {
+                    OutlinedButton(onClick = { viewModel.setVoiceLanguage(code) }) { Text(label) }
+                }
+            }
         }
 
         HorizontalDivider()
-        Text("Gestion des zones", fontWeight = FontWeight.SemiBold)
+        SettingsSectionTitle("Gestion des zones")
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newZone, onValueChange = { newZone = it },
@@ -312,7 +347,8 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         }
         Text(
             "Touchez une zone pour la renommer ou la supprimer. " +
-                "Maintenez l'icône ⋮⋮ pour la réordonner.",
+                "Maintenez l'icône ⋮⋮ pour la réordonner " +
+                "(avec TalkBack : actions « Monter » / « Descendre »).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -328,9 +364,11 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Decorative for TalkBack: the row offers « Monter » /
+                // « Descendre » as custom actions instead.
                 Icon(
                     Icons.Filled.DragHandle,
-                    contentDescription = "Réordonner",
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = dragHandle.padding(end = 8.dp),
                 )
@@ -353,16 +391,20 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                 IconButton(onClick = { editingZone = zone }) {
                     Icon(
                         Icons.Filled.Edit,
-                        contentDescription = "Modifier",
+                        contentDescription = "Modifier ${zone.nom}",
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Switch(checked = zone.actif, onCheckedChange = { viewModel.toggleZone(zone) })
+                Switch(
+                    checked = zone.actif,
+                    onCheckedChange = { viewModel.toggleZone(zone) },
+                    modifier = Modifier.semantics { contentDescription = "Zone ${zone.nom} active" },
+                )
             }
         }
 
         HorizontalDivider()
-        Text("Gestion des catégories", fontWeight = FontWeight.SemiBold)
+        SettingsSectionTitle("Gestion des catégories")
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newCategory, onValueChange = { newCategory = it },
@@ -393,14 +435,16 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                     .fillMaxWidth()
                     .then(
                         if (editable) Modifier.clickable { editingCategory = category }
-                        else Modifier,
+                        // One TalkBack node (name + « Monter » / « Descendre »)
+                        // even when the row itself is not clickable.
+                        else Modifier.semantics(mergeDescendants = true) {},
                     )
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     Icons.Filled.DragHandle,
-                    contentDescription = "Réordonner",
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = dragHandle.padding(end = 8.dp),
                 )
@@ -414,7 +458,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                     IconButton(onClick = { editingCategory = category }) {
                         Icon(
                             Icons.Filled.Edit,
-                            contentDescription = "Modifier",
+                            contentDescription = "Modifier ${category.nom}",
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
@@ -423,18 +467,98 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
         }
 
         HorizontalDivider()
-        Text("Sauvegarde", fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { exportLauncher.launch("ouT-export.json") }) {
-                Text("Exporter (JSON)")
-            }
-            OutlinedButton(onClick = { importLauncher.launch("application/json") }) {
-                Text("Importer (JSON)")
-            }
-        }
+        SettingsSectionTitle("Version")
+        VersionSection(updateViewModel)
 
         HorizontalDivider()
-        VersionSection()
+        ExpandableSectionHeader(
+            title = "Avancé",
+            expanded = advancedOpen,
+            onToggle = { advancedOpen = !advancedOpen },
+        )
+        if (advancedOpen) {
+            Text("Serveur NAS", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Adresse utilisée : ${viewModel.nasAddress()}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = host, onValueChange = { host = it },
+                label = { Text("Adresse du NAS (ex. 192.168.1.3)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = port, onValueChange = { port = it.filter(Char::isDigit) },
+                label = { Text("Port") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(onClick = {
+                    viewModel.saveNas(host, port.toIntOrNull() ?: 8080)
+                }) { Text("Enregistrer") }
+                OutlinedButton(onClick = viewModel::testConnection, enabled = !testing) {
+                    if (testing) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (testing) "Test en cours…" else "Tester la connexion")
+                }
+            }
+            if (!testing) {
+                testResult?.let { ok ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    ) {
+                        Icon(
+                            if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (ok) "Connexion au NAS réussie." else "NAS injoignable à cette adresse.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+
+            SwitchRow(
+                title = "Mode debug",
+                subtitle = "Affiche les scores de recherche.",
+                checked = current.debugMode,
+                onCheckedChange = viewModel::setDebugMode,
+            )
+
+            Text("Sauvegarde", fontWeight = FontWeight.SemiBold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                // Both run on the NAS: greyed out offline, with the reason.
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("ouT-export.json") },
+                    enabled = connected,
+                ) { Text("Exporter (JSON)") }
+                OutlinedButton(
+                    onClick = { importLauncher.launch("application/json") },
+                    enabled = connected,
+                ) { Text("Importer (JSON)") }
+            }
+            if (!connected) {
+                NasRequiredHint("Hors ligne : l'export et l'import passent par le NAS.")
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
     SnackbarHost(
@@ -742,46 +866,94 @@ private fun DeleteZoneDialog(
     )
 }
 
+/** Title of a Paramètres section, announced as a heading by TalkBack. */
+@Composable
+private fun SettingsSectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
 /**
- * Shows the running app version and what the NAS believes the latest
- * published version is. Lets the user see at a glance whether they are up
- * to date without waiting for the start-up update prompt to fire again.
+ * A label (and optional explanation) with a switch; the whole row is the
+ * touch target and TalkBack reads it as one switch.
  */
 @Composable
-private fun VersionSection(viewModel: SettingsViewModel = hiltViewModel()) {
-    val server by viewModel.serverVersion.collectAsStateWithLifecycle()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Version", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        IconButton(onClick = viewModel::refreshServerVersion) {
-            Icon(Icons.Filled.Refresh, contentDescription = "Rafraîchir")
+private fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(vertical = 4.dp),
+        ) {
+            Text(
+                title,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            subtitle?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
-    Text(
-        "Application : ${viewModel.appVersionName} (build ${viewModel.appVersionCode})",
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    val s = server
-    when {
-        s == null -> Text(
-            "Serveur NAS : indisponible ou aucune APK publiée.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        s.versionCode > viewModel.appVersionCode -> Text(
-            "Serveur NAS : ${s.versionName} (build ${s.versionCode}) — mise à jour disponible.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        s.versionCode < viewModel.appVersionCode -> Text(
-            "Serveur NAS : ${s.versionName} (build ${s.versionCode}) — votre app est plus récente que celle publiée.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        else -> Text(
-            "Serveur NAS : ${s.versionName} (build ${s.versionCode}) — à jour.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.secondary,
-        )
+}
+
+/** Système / Clair / Sombre, as radio rows (each one a 48 dp target). */
+@Composable
+private fun ThemeModeSelector(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        ThemeMode.entries.forEach { mode ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .selectable(
+                        selected = mode == selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(mode) },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = mode == selected, onClick = null)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(mode.label)
+                    if (mode == ThemeMode.SYSTEM) {
+                        Text(
+                            "Suit le réglage clair / sombre du téléphone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -819,18 +991,14 @@ private fun ZoneAppearancePicker(
         }
 
         Text("Icône", style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow {
             ZoneIcons.CATALOG.forEach { item ->
                 val selected = item.key == selectedIcon
+                // 48 dp touch target around a 40 dp visual circle.
                 Box(
                     modifier = Modifier
-                        .padding(vertical = 2.dp)
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                        )
                         .clickable { onIconSelected(item.key) }
                         .semantics {
                             role = Role.RadioButton
@@ -838,42 +1006,72 @@ private fun ZoneAppearancePicker(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        item.vector,
-                        contentDescription = item.label,
-                        tint = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            item.vector,
+                            contentDescription = item.label,
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
         }
 
         Text("Couleur", style = MaterialTheme.typography.labelMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow {
             ZONE_COLORS.forEach { hex ->
                 val selected = hex.equals(selectedColor, ignoreCase = true)
                 val label = zoneColorLabel(hex)
+                // 48 dp touch target around a 36 dp swatch; the selected one
+                // gets a ring AND a check mark (not colour alone).
                 Box(
                     modifier = Modifier
-                        .padding(vertical = 2.dp)
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(parseColor(hex))
-                        .then(
-                            if (selected) Modifier.border(
-                                3.dp,
-                                MaterialTheme.colorScheme.onSurface,
-                                CircleShape,
-                            ) else Modifier,
-                        )
                         .clickable(onClickLabel = "Choisir $label") { onColorSelected(hex) }
                         .semantics {
                             contentDescription = "Couleur $label"
                             role = Role.RadioButton
                             this.selected = selected
                         },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(parseColor(hex))
+                            .then(
+                                if (selected) Modifier.border(
+                                    3.dp,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    CircleShape,
+                                ) else Modifier,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            // Dark tick on light swatches, white on dark ones.
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = if (parseColor(hex).luminance() > 0.5f) Color.Black else Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

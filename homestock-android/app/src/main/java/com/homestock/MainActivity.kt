@@ -8,7 +8,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.homestock.domain.model.ThemeMode
 import com.homestock.ui.HomeStockRoot
+import com.homestock.ui.MainViewModel
 import com.homestock.ui.theme.HomeStockTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -25,10 +29,19 @@ class MainActivity : ComponentActivity() {
         // redelivered and must not restart the microphone.
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
-            HomeStockTheme {
+            // Activity-scoped: the same instance HomeStockRoot works with.
+            val mainViewModel: MainViewModel = hiltViewModel()
+            val settings by mainViewModel.settings.collectAsStateWithLifecycle()
+            // Until DataStore answers (a few ms) the system setting applies;
+            // HomeStockRoot shows nothing but the background meanwhile.
+            HomeStockTheme(
+                themeMode = settings?.themeMode ?: ThemeMode.SYSTEM,
+                dynamicColor = settings?.dynamicColor ?: true,
+            ) {
                 HomeStockRoot(
                     voiceSearchRequested = voiceSearchRequested,
                     onVoiceSearchHandled = { voiceSearchRequested = false },
+                    viewModel = mainViewModel,
                 )
             }
         }

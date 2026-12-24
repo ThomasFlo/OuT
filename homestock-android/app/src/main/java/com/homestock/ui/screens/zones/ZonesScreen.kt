@@ -1,7 +1,6 @@
 package com.homestock.ui.screens.zones
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,19 +15,18 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.domain.model.Sites
 import com.homestock.ui.components.SectionHeader
-import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneCard
 
 @Composable
 fun ZonesScreen(
-    connected: Boolean,
     onZone: (Long) -> Unit,
     onWine: () -> Unit,
     viewModel: ZonesViewModel = hiltViewModel(),
@@ -36,14 +34,14 @@ fun ZonesScreen(
     val zones by viewModel.zones.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Zones", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.weight(1f))
-            SyncStatusChip(connected = connected)
-        }
+        Text(
+            "Zones",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .semantics { heading() },
+        )
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
             item {
                 OutlinedButton(

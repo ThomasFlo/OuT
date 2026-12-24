@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="surface">#121212</color>
+    <!-- Window background before Compose draws: light surface (dark one in values-night). -->
+    <color name="surface">#FAF9FC</color>
     <color name="primary">#4A90D9</color>
     <color name="ic_launcher_background">#121212</color>
 </resources>

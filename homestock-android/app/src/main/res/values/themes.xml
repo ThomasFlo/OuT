@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Compose drives the real theming; this base theme sets a dark splash background. -->
-    <style name="Theme.HomeStock" parent="android:Theme.Material.NoActionBar">
+    <!--
+        Compose drives the real theming (light / dark / Material You, see
+        ui/theme/Theme.kt). This base theme only paints the window before the
+        first frame: light here, dark in values-night, i.e. it follows the
+        system setting like the app does by default.
+    -->
+    <style name="Theme.HomeStock" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@color/surface</item>
         <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:windowBackground">@color/surface</item>
+        <!-- Dark status / navigation bar icons on the light background. -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

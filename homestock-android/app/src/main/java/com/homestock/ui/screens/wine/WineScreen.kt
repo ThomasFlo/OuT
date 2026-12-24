@@ -16,12 +16,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,9 +49,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -60,9 +70,11 @@ import com.homestock.data.remote.dto.WinePriorityDto
 import com.homestock.domain.model.Sites
 import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.SectionHeader
 import com.homestock.ui.components.SiteBadge
-import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.rememberConfirmHaptic
+import com.homestock.ui.theme.extendedColors
+import kotlinx.coroutines.launch
 
 /** How the photo import starts: camera or gallery (route argument). */
 enum class WineImportSource(val arg: String) {
@@ -97,6 +109,7 @@ fun WineScreen(
     val opening by viewModel.opening.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var confirmOpen by remember { mutableStateOf<ObjetEntity?>(null) }
     var choosingImportSource by remember { mutableStateOf(false) }
 
@@ -160,13 +173,12 @@ fun WineScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Cave à vins") },
+                title = { Text("Cave à vins", modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
-                actions = { SyncStatusChip(Modifier.padding(end = 12.dp), connected = connected) },
             )
         },
         floatingActionButton = {
@@ -174,13 +186,31 @@ fun WineScreen(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Several bottles at once from one photo of the shelf.
+                // Several bottles at once from one photo of the shelf. The
+                // labels are read on the NAS: offline the button looks
+                // disabled and a tap says why instead of failing later.
                 ExtendedFloatingActionButton(
-                    onClick = { choosingImportSource = true },
+                    onClick = {
+                        if (connected) {
+                            choosingImportSource = true
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    "Hors ligne : l'import par photo a besoin du NAS. " +
+                                        "Réessayez une fois connecté.",
+                                )
+                            }
+                        }
+                    },
                     icon = { Icon(Icons.Filled.AddAPhoto, contentDescription = null) },
                     text = { Text("Importer depuis une photo") },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    containerColor = if (connected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = if (connected) MaterialTheme.colorScheme.onSecondaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics {
+                        if (!connected) stateDescription = "Indisponible hors ligne"
+                    },
                 )
                 ExtendedFloatingActionButton(
                     onClick = onAddBottle,
@@ -196,14 +226,7 @@ fun WineScreen(
             contentPadding = PaddingValues(bottom = 160.dp),
         ) {
             if (priority.isNotEmpty()) {
-                item {
-                    Text(
-                        "Prochaines bouteilles à déboucher",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
+                item { SectionHeader("Prochaines bouteilles à déboucher") }
                 items(priority) { p ->
                     // The list uses local objet localIds for routing; we
                     // need to find the matching wine in the cached list
@@ -419,38 +442,83 @@ private fun OpenBottleDialog(
     )
 }
 
+/**
+ * How a /vins/priority urgency looks: card colours (theme container /
+ * on-container pairs) plus an icon and a label, so the meaning never relies
+ * on colour alone. At its peak is good news: green.
+ */
+private data class UrgencyStyle(
+    val label: String,
+    val icon: ImageVector,
+    val container: Color,
+    val onContainer: Color,
+)
+
+@Composable
+private fun urgencyStyle(urgency: String): UrgencyStyle? = when (urgency) {
+    "past_limit" -> UrgencyStyle(
+        "Date limite passée",
+        Icons.Filled.Block,
+        MaterialTheme.colorScheme.errorContainer,
+        MaterialTheme.colorScheme.onErrorContainer,
+    )
+    "past_peak" -> UrgencyStyle(
+        "Après l'apogée",
+        Icons.AutoMirrored.Filled.TrendingDown,
+        MaterialTheme.extendedColors.warningContainer,
+        MaterialTheme.extendedColors.onWarningContainer,
+    )
+    "near_limit" -> UrgencyStyle(
+        "À boire bientôt",
+        Icons.Filled.HourglassBottom,
+        MaterialTheme.colorScheme.tertiaryContainer,
+        MaterialTheme.colorScheme.onTertiaryContainer,
+    )
+    "at_peak" -> UrgencyStyle(
+        "À son apogée",
+        Icons.Filled.Star,
+        MaterialTheme.extendedColors.successContainer,
+        MaterialTheme.extendedColors.onSuccessContainer,
+    )
+    else -> null
+}
+
 @Composable
 private fun PriorityCard(
     p: WinePriorityDto,
     site: String?,
     onClick: () -> Unit,
 ) {
-    // Colour-coding follows the urgency tiers from /vins/priority:
-    //   past_limit  → red (too late)         past_peak → orange (out of window)
-    //   near_limit  → tertiary (closing)     at_peak   → green (drink now, perfect)
-    val accent = when (p.urgency) {
-        "past_limit" -> MaterialTheme.colorScheme.errorContainer
-        "past_peak" -> MaterialTheme.colorScheme.tertiaryContainer
-        "at_peak" -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val onAccent = when (p.urgency) {
-        "past_limit" -> MaterialTheme.colorScheme.onErrorContainer
-        "past_peak" -> MaterialTheme.colorScheme.onTertiaryContainer
-        "at_peak" -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    // Urgency tiers from /vins/priority, most urgent first:
+    //   past_limit → "Date limite passée"   past_peak → "Après l'apogée"
+    //   near_limit → "À boire bientôt"      at_peak   → "À son apogée" (green)
+    val style = urgencyStyle(p.urgency)
+    val accent = style?.container ?: MaterialTheme.colorScheme.surfaceVariant
+    val onAccent = style?.onContainer ?: MaterialTheme.colorScheme.onSurfaceVariant
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = accent),
+        colors = CardDefaults.cardColors(containerColor = accent, contentColor = onAccent),
     ) {
         Column(Modifier.padding(14.dp)) {
+            style?.let {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                ) {
+                    Icon(it.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        it.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             Text(
                 p.appellation ?: p.nom,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleMedium,
-                color = onAccent,
             )
             val subtitle = buildString {
                 p.domaine?.let { append("$it ") }
@@ -458,21 +526,19 @@ private fun PriorityCard(
                 p.type?.let { append("• $it") }
             }.trim()
             if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = onAccent)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
             // Bottles kept at another house: not at hand tonight.
             SiteBadge(site, Modifier.padding(top = 4.dp))
             Text(
                 p.reason,
                 style = MaterialTheme.typography.bodyMedium,
-                color = onAccent,
                 modifier = Modifier.padding(top = 4.dp),
             )
             p.nombreBouteilles?.let {
                 Text(
                     "$it bouteille${if (it > 1) "s" else ""} restante${if (it > 1) "s" else ""}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = onAccent,
                 )
             }
         }

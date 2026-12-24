@@ -36,6 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +47,8 @@ import com.homestock.domain.model.Categories
 import com.homestock.domain.model.EtatOptions
 import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.GalleryPickerButton
+import com.homestock.ui.components.LocalSyncStatus
+import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.PhotoThumbnail
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,7 +98,7 @@ fun StepObjet(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("L'objet", style = MaterialTheme.typography.titleLarge)
+        Text("L'objet", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         if (state.locationPrefilled) {
             PrefilledLocation(viewModel, state)
         }
@@ -155,7 +159,7 @@ fun StepLocalisation(
     val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
 
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Localisation", style = MaterialTheme.typography.titleLarge)
+        Text("Localisation", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         Text("Zone", fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             zones.forEach { zone ->
@@ -183,14 +187,21 @@ fun StepLocalisation(
                 }
             }
             Text("…ou créer un nouvel emplacement", fontWeight = FontWeight.SemiBold)
+            // A new emplacement is created on the NAS: say so up front
+            // instead of failing at "Enregistrer". A name already typed is kept.
+            val connected = LocalSyncStatus.current.connected
             OutlinedTextField(
                 value = state.newEmplacementNom,
                 onValueChange = { v ->
                     viewModel.update { it.copy(newEmplacementNom = v, emplacementId = null) }
                 },
                 label = { Text("Nom du nouvel emplacement") },
+                enabled = connected,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (!connected) {
+                NasRequiredHint("Hors ligne : créer un emplacement a besoin du NAS. Choisissez-en un existant.")
+            }
             PhotoRow(
                 label = "Photo de l'emplacement",
                 url = viewModel.photoUrl(state.photoEmplacementUrl),
@@ -261,7 +272,7 @@ fun StepDetails(viewModel: AddObjetViewModel, state: AddFormState) {
     val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE) }
 
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Détails (optionnels)", style = MaterialTheme.typography.titleLarge)
+        Text("Détails (optionnels)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 value = state.quantite,
@@ -375,7 +386,7 @@ fun StepConfirmation(viewModel: AddObjetViewModel, state: AddFormState) {
         ?: state.newEmplacementNom.ifBlank { "—" }
 
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Récapitulatif", style = MaterialTheme.typography.titleLarge)
+        Text("Récapitulatif", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         ConfRow("Objet", state.nom)
         ConfRow("Catégorie", state.categorie)
         ConfRow("Zone", zoneNom)
@@ -403,14 +414,19 @@ private fun PhotoRow(
     onCamera: () -> Unit,
     onGalleryBytes: (ByteArray) -> Unit,
 ) {
+    // Photos are stored on the NAS: offline the buttons are greyed out.
+    val connected = LocalSyncStatus.current.connected
     Column {
         Text(if (uploading) "Envoi…" else label, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            OutlinedButton(onClick = onCamera, enabled = !uploading) { Text("Caméra") }
+            OutlinedButton(onClick = onCamera, enabled = connected && !uploading) { Text("Caméra") }
             Spacer(Modifier.width(8.dp))
-            GalleryPickerButton(onBytes = onGalleryBytes, enabled = !uploading)
+            GalleryPickerButton(onBytes = onGalleryBytes, enabled = connected && !uploading)
             Spacer(Modifier.width(12.dp))
             PhotoThumbnail(url, size = 56)
+        }
+        if (!connected) {
+            NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
         }
     }
 }

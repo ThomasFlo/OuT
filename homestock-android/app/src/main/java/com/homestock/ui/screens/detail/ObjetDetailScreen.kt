@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -50,7 +51,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -64,9 +68,9 @@ import com.homestock.data.remote.WINE_TIER_STANDARD
 import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.domain.model.Categories
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.StaticChip
-import com.homestock.ui.components.SyncStatusChip
 import com.homestock.ui.components.ZoneIcons
 import com.homestock.ui.components.parseColor
 import com.homestock.ui.components.rememberConfirmHaptic
@@ -115,14 +119,20 @@ fun ObjetDetailScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             androidx.compose.material3.TopAppBar(
-                title = { Text(objet?.nom ?: "Objet") },
+                title = {
+                    Text(
+                        objet?.nom ?: "Objet",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
                 actions = {
-                    SyncStatusChip(Modifier.padding(end = 8.dp), connected = connected)
                     objet?.let { o ->
                         IconButton(onClick = { onEdit(o.localId) }) {
                             Icon(Icons.Filled.Edit, contentDescription = "Modifier")
@@ -207,6 +217,7 @@ fun ObjetDetailScreen(
                     openingBottle = state.openingBottle,
                     onOpenBottle = { showOpenBottleConfirm = true },
                     onEnrich = { tier -> viewModel.enrichWine(tier) },
+                    connected = connected,
                 )
             }
         }
@@ -287,19 +298,22 @@ private fun LocationHero(
         ),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Box(modifier = Modifier.height(200.dp)) {
+        // A minimum, not a fixed height: at 200 % font size the location text
+        // grows the card instead of being clipped. The backgrounds follow
+        // the card's size (matchParentSize).
+        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp)) {
             if (emplacementPhotoUrl != null && hasPhoto) {
                 EnlargeableImage(
                     url = emplacementPhotoUrl,
                     contentDescription = "Photo de l'emplacement",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.matchParentSize(),
                 )
                 // Dark gradient at the bottom so the location text stays readable
                 // regardless of the photo's content.
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
@@ -310,15 +324,18 @@ private fun LocationHero(
             } else {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(zoneColor),
-                    contentAlignment = Alignment.Center,
+                    // Top, not centre: the text below may grow (large fonts).
+                    contentAlignment = Alignment.TopCenter,
                 ) {
                     Icon(
                         ZoneIcons.vectorFor(zoneIcone),
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(80.dp),
+                        modifier = Modifier
+                            .padding(top = 20.dp)
+                            .size(80.dp),
                     )
                 }
             }
@@ -326,7 +343,8 @@ private fun LocationHero(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    // Room for the big zone icon above the text.
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 112.dp),
             ) {
                 // Stored in another house: say it first ("Chez mes parents").
                 if (!zoneSite.isNullOrBlank()) {
@@ -454,6 +472,8 @@ private fun WineCard(
     openingBottle: Boolean,
     onOpenBottle: () -> Unit,
     onEnrich: (tier: String) -> Unit,
+    /** The analysis runs on the NAS: greyed out (with the reason) while offline. */
+    connected: Boolean = true,
 ) {
     // "Analyser" runs the standard tier; the other tiers (pro, extra, then
     // the discouraged local one) live in the "Plus précis…" menu.
@@ -472,7 +492,11 @@ private fun WineCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Vin", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Vin",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             appellation?.takeIf { it.isNotBlank() }?.let { DetailRow("Appellation", it) }
             domaine?.takeIf { it.isNotBlank() }?.let { DetailRow("Domaine", it) }
             millesime?.let { DetailRow("Millésime", it.toString()) }
@@ -566,7 +590,7 @@ private fun WineCard(
                     onClick = { onEnrich(WINE_TIER_STANDARD) },
                     modifier = Modifier.weight(1f),
                     // An older NAS sends no tiers: keep the button usable.
-                    enabled = !enriching && standardTier?.available != false,
+                    enabled = connected && !enriching && standardTier?.available != false,
                 ) {
                     Text(
                         when {
@@ -594,7 +618,7 @@ private fun WineCard(
                         Box {
                             TextButton(
                                 onClick = { tierMenuOpen = true },
-                                enabled = !enriching,
+                                enabled = connected && !enriching,
                             ) { Text("Plus précis…") }
                             DropdownMenu(
                                 expanded = tierMenuOpen,
@@ -615,6 +639,10 @@ private fun WineCard(
                         }
                     }
                 }
+            }
+
+            if (!connected && !enriching) {
+                NasRequiredHint("Hors ligne : l'analyse du vin a besoin du NAS.")
             }
 
             // Outcome of the last analysis: model and credits really spent.
