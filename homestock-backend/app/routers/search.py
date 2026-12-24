@@ -22,6 +22,7 @@ log = logging.getLogger("homestock.search")
 
 RRF_K = 60  # standard RRF damping constant
 FUZZY_THRESHOLD = 0.2  # pg_trgm similarity threshold
+WORD_FUZZY_THRESHOLD = 0.5  # pg_trgm word_similarity threshold (query inside a longer name)
 
 
 def _isolated(db: Session, name: str, fn, *args):
@@ -109,31 +110,42 @@ def _fulltext_ranking(db: Session, query: str, limit: int):
 
 
 def _fuzzy_ranking(db: Session, query: str, limit: int):
-    """Trigram similarity + ILIKE prefix on the object name.
+    """Trigram similarity + word-level matching on the object name.
 
-    Covers two cases the FTS misses:
-    - typos ("mandolorian" vs "mandalorian") via ``similarity()``;
-    - very short prefixes ("mando") via ``ILIKE 'mando%'``.
+    Covers the cases the FTS misses, anywhere in the name (« Mug Mandalorian »):
+    - typos ("mandolorian" vs "mandalorian") via ``word_similarity()``;
+    - short fragments ("mando") via a word-prefix / substring ``LIKE``.
     """
     clean = query.strip().lower()
     if not clean:
         return []
+    like = clean.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    # A 1-2 letter fragment inside a word is noise; only match it as a prefix.
+    contains = f"%{like}%" if len(clean) >= 3 else f"{like}%"
     sql = text(
         "SELECT id, GREATEST("
         "  similarity(lower(nom), :q),"
-        "  CASE WHEN lower(nom) LIKE :prefix THEN 0.9 ELSE 0 END"
+        "  word_similarity(:q, lower(nom)),"
+        "  CASE WHEN lower(nom) LIKE :prefix ESCAPE '!' THEN 0.95"
+        "       WHEN lower(nom) LIKE :word_prefix ESCAPE '!' THEN 0.9"
+        "       WHEN lower(nom) LIKE :contains ESCAPE '!' THEN 0.7"
+        "       ELSE 0 END"
         ") AS sim "
         "FROM objets "
         "WHERE similarity(lower(nom), :q) >= :thr "
-        "   OR lower(nom) LIKE :prefix "
+        "   OR word_similarity(:q, lower(nom)) >= :wthr "
+        "   OR lower(nom) LIKE :contains ESCAPE '!' "
         "ORDER BY sim DESC LIMIT :lim"
     )
     rows = db.execute(
         sql,
         {
             "q": clean,
-            "prefix": f"{clean}%",
+            "prefix": f"{like}%",
+            "word_prefix": f"% {like}%",
+            "contains": contains,
             "thr": FUZZY_THRESHOLD,
+            "wthr": WORD_FUZZY_THRESHOLD,
             "lim": limit * 3,
         },
     ).all()

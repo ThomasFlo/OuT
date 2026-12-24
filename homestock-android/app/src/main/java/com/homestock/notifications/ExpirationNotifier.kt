@@ -24,6 +24,11 @@ class ExpirationNotifier @Inject constructor(
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) return
+        // The daily worker and the app start both call this: notify at most
+        // once per calendar day so opening the app doesn't re-ping.
+        val today = java.time.LocalDate.now().toString()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_LAST_DAY, null) == today) return
 
         val names = expiring.take(5).joinToString(", ") { it.nom }
         val notification = NotificationCompat.Builder(context, HomeStockApp.EXPIRATION_CHANNEL_ID)
@@ -37,7 +42,7 @@ class ExpirationNotifier @Inject constructor(
 
         runCatching {
             NotificationManagerCompat.from(context).notify(EXPIRATION_NOTIF_ID, notification)
-        }
+        }.onSuccess { prefs.edit().putString(KEY_LAST_DAY, today).apply() }
     }
 
     /**
@@ -61,5 +66,7 @@ class ExpirationNotifier @Inject constructor(
     private companion object {
         const val EXPIRATION_NOTIF_ID = 1001
         const val OPEN_APP_REQUEST_CODE = 1001
+        const val PREFS = "expiration_notifier"
+        const val KEY_LAST_DAY = "last_notified_day"
     }
 }
