@@ -97,6 +97,10 @@ interface ObjetDao {
     @Query("SELECT * FROM objets WHERE localId = :localId")
     fun observeByLocalId(localId: Long): Flow<ObjetEntity?>
 
+    /** Order is not guaranteed: callers re-order by [localIds]. */
+    @Query("SELECT * FROM objets WHERE localId IN (:localIds) AND pendingDelete = 0")
+    fun observeByLocalIds(localIds: List<Long>): Flow<List<ObjetEntity>>
+
     /** Rows created/edited/deleted on this phone that the NAS has not acknowledged yet. */
     @Query("SELECT COUNT(*) FROM objets WHERE pendingSync = 1 OR pendingDelete = 1")
     fun observePendingCount(): Flow<Int>

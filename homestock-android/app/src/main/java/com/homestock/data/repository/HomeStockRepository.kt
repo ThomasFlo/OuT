@@ -46,10 +46,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -125,6 +127,28 @@ class HomeStockRepository @Inject constructor(
     /** Number of objets changed on this phone and not yet acknowledged by the NAS. */
     val pendingSyncCount: Flow<Int> = objetDao.observePendingCount().distinctUntilChanged()
 
+    /**
+     * Local ids of objets the user just deleted and that are waiting for the
+     * end of their « Annuler » window (see UndoableActions): hidden from
+     * every observed list, search and fiche, but still untouched in Room. In
+     * memory only, so after a process death they are simply visible again.
+     */
+    private val hiddenObjets = MutableStateFlow<Set<Long>>(emptySet())
+
+    /** See [hideObjet]; for lists kept as snapshots (search results). */
+    val hiddenObjetIds: StateFlow<Set<Long>> = hiddenObjets.asStateFlow()
+
+    fun hideObjet(localId: Long) = hiddenObjets.update { it + localId }
+
+    fun unhideObjet(localId: Long) = hiddenObjets.update { it - localId }
+
+    private fun Flow<List<ObjetEntity>>.withoutHidden(): Flow<List<ObjetEntity>> =
+        combine(this, hiddenObjets) { rows, hidden ->
+            if (hidden.isEmpty()) rows else rows.filterNot { it.localId in hidden }
+        }
+
+    private fun isHidden(localId: Long): Boolean = localId in hiddenObjets.value
+
     init {
         // Any server-side change triggers a local refresh. conflate(): a
         // burst of events while a refresh runs collapses into one more
@@ -140,22 +164,36 @@ class HomeStockRepository @Inject constructor(
         emplacementDao.observeByZone(zoneId)
     fun observeAllEmplacements(): Flow<List<EmplacementEntity>> = emplacementDao.observeAll()
     fun observeObjetsByZone(zoneId: Long): Flow<List<ObjetEntity>> =
-        objetDao.observeByZone(zoneId)
+        objetDao.observeByZone(zoneId).withoutHidden()
     fun observeObjetsByCategorie(categorie: String): Flow<List<ObjetEntity>> =
-        objetDao.observeByCategorie(categorie)
-    fun observeRecent(limit: Int = 5): Flow<List<ObjetEntity>> = objetDao.observeRecent(limit)
+        objetDao.observeByCategorie(categorie).withoutHidden()
+    fun observeRecent(limit: Int = 5): Flow<List<ObjetEntity>> =
+        objetDao.observeRecent(limit).withoutHidden()
     fun observeExpiringSoon(withinDays: Int = 7): Flow<List<ObjetEntity>> =
         objetDao.observeExpiringSoon(System.currentTimeMillis() + withinDays * 86_400_000L)
-    fun observeWines(): Flow<List<ObjetEntity>> = objetDao.observeWines(Categories.WINE)
+            .withoutHidden()
+    fun observeWines(): Flow<List<ObjetEntity>> =
+        objetDao.observeWines(Categories.WINE).withoutHidden()
 
     /**
-     * Live view of one objet. Emits `null` when the row does not exist or
-     * is queued for deletion (the user deleted it on this phone).
+     * The given objets in the order of [localIds] (« Consultés récemment »);
+     * ids that no longer exist are skipped.
+     */
+    fun observeObjetsByLocalIds(localIds: List<Long>): Flow<List<ObjetEntity>> =
+        objetDao.observeByLocalIds(localIds).withoutHidden().map { rows ->
+            val byId = rows.associateBy { it.localId }
+            localIds.mapNotNull { byId[it] }
+        }
+
+    /**
+     * Live view of one objet. Emits `null` when the row does not exist, is
+     * queued for deletion, or is in its « Annuler » window (deleted on this
+     * phone).
      */
     fun observeObjet(localId: Long): Flow<ObjetEntity?> =
-        objetDao.observeByLocalId(localId)
-            .map { row -> row?.takeUnless { it.pendingDelete } }
-            .distinctUntilChanged()
+        combine(objetDao.observeByLocalId(localId), hiddenObjets) { row, hidden ->
+            row?.takeUnless { it.pendingDelete || it.localId in hidden }
+        }.distinctUntilChanged()
 
     suspend fun expiringWithin(days: Int): List<ObjetEntity> =
         objetDao.expiringBefore(System.currentTimeMillis() + days * 86_400_000L)
@@ -590,8 +628,11 @@ class HomeStockRepository @Inject constructor(
         api.search(SearchRequest(query = clean)).mapNotNull { dto ->
             // Prefer the cached row so we have a stable localId for navigation.
             val cached = objetDao.getByServerId(dto.id)
-            // Deleted on this phone, deletion not pushed yet: hide it.
-            if (cached?.pendingDelete == true) return@mapNotNull null
+            // Deleted on this phone, deletion not pushed yet (or still
+            // undoable): hide it.
+            if (cached != null && (cached.pendingDelete || isHidden(cached.localId))) {
+                return@mapNotNull null
+            }
             SearchResult(
                 objet = cached ?: ObjetEntity(
                     serverId = dto.id, nom = dto.nom, emplacementId = dto.emplacementId,
@@ -623,6 +664,7 @@ class HomeStockRepository @Inject constructor(
         val zones = zoneDao.getAllOnce().associateBy { it.id }
         val results = mutableListOf<SearchResult>()
         for (o in objetDao.getAllOnce()) {
+            if (isHidden(o.localId)) continue
             val emp = emplacements[o.emplacementId]
             val zone = emp?.let { zones[it.zoneId] }
             val own = normalizeForSearch(
@@ -659,12 +701,17 @@ class HomeStockRepository @Inject constructor(
     // ----- Wine -----
     suspend fun wineStats(): WineStats? = runCatching { api.wineStats() }.getOrNull()
 
-    suspend fun openBottle(serverId: Long) {
+    /**
+     * Opens one bottle on the NAS. Returns the bottles left according to the
+     * NAS (null if it did not say), used by « Annuler » to put it back.
+     */
+    suspend fun openBottle(serverId: Long): Int? {
         // Writes an objet server-side (bottle count): same lock as saves.
-        syncMutex.withLock { api.openBottle(serverId) }
+        val updated = syncMutex.withLock { api.openBottle(serverId) }
         // The bottle is already removed server-side: a failed refresh must
         // not surface as a failure, or a retry would open a second bottle.
         runCatching { refreshAll() }
+        return updated.vin?.nombreBouteilles
     }
 
     /**

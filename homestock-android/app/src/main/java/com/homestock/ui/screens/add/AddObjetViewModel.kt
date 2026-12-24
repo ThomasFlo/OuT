@@ -12,6 +12,7 @@ import com.homestock.data.repository.ObjetNotSyncedException
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.domain.model.SearchResult
 import com.homestock.ui.components.relativePhotoPath
+import com.homestock.ui.feedback.UndoableActions
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -86,6 +87,7 @@ private fun AddFormState.comparable(): AddFormState = copy(
 class AddObjetViewModel @Inject constructor(
     private val repository: HomeStockRepository,
     private val settingsRepository: SettingsRepository,
+    private val undoableActions: UndoableActions,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -321,27 +323,18 @@ class AddObjetViewModel @Inject constructor(
 
     fun clearError() = _state.update { it.copy(error = null) }
 
+    /**
+     * Deletes the edited objet with « Annuler » (see
+     * [UndoableActions.deleteObjet]): hidden at once, really deleted ~5 s
+     * later. [onDeleted] closes the editor (and the fiche underneath).
+     */
     fun delete(onDeleted: () -> Unit) {
         val target = editingEntity ?: return
-        // Hard guard against re-entry: confirm-dialog rapid double tap used to
-        // fire two DELETE calls in flight.
+        // Hard guard against re-entry: a rapid double tap on the confirm
+        // dialog must close the editor only once.
         if (!deleteInFlight.compareAndSet(false, true)) return
-        viewModelScope.launch {
-            try {
-                runCatching { repository.deleteObjet(target) }
-                    .onSuccess { onDeleted() }
-                    .onFailure { e ->
-                        _state.update {
-                            it.copy(
-                                error = apiErrorMessage(e, repository.nasAddress())
-                                    ?: "Suppression impossible",
-                            )
-                        }
-                    }
-            } finally {
-                deleteInFlight.set(false)
-            }
-        }
+        undoableActions.deleteObjet(target.localId, target.nom)
+        onDeleted()
     }
 
     /**

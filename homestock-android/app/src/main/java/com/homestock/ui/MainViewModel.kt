@@ -7,15 +7,13 @@ import com.homestock.data.repository.AppSettings
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.SettingsRepository
 import com.homestock.notifications.ExpirationNotifier
+import com.homestock.ui.feedback.UiMessages
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -25,6 +23,8 @@ class MainViewModel @Inject constructor(
     private val repository: HomeStockRepository,
     private val settingsRepository: SettingsRepository,
     private val expirationNotifier: ExpirationNotifier,
+    /** The app-wide snackbar bus, provided to the UI by HomeStockRoot. */
+    val uiMessages: UiMessages,
 ) : ViewModel() {
 
     val connected: StateFlow<Boolean> = repository.connected
@@ -35,10 +35,6 @@ class MainViewModel @Inject constructor(
 
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
-
-    /** One-shot feedback for a manual "Réessayer" (shown as a Toast by the root). */
-    private val _syncMessages = Channel<String>(Channel.BUFFERED)
-    val syncMessages: Flow<String> = _syncMessages.receiveAsFlow()
 
     val settings: StateFlow<AppSettings?> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -66,23 +62,35 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    /** Manual sync from the status chip: pushes pending changes then pulls. */
+    /** Manual sync from the « Réessayer » of the banner: pushes pending changes then pulls. */
     fun retrySync() {
         if (_syncing.value) return
         _syncing.value = true
         viewModelScope.launch {
             try {
                 runCatching { repository.refreshAll() }
-                    .onSuccess { _syncMessages.trySend("Synchronisation terminée") }
+                    .onSuccess { uiMessages.show("Synchronisation terminée") }
                     .onFailure { e ->
-                        _syncMessages.trySend(
+                        uiMessages.show(
                             apiErrorMessage(e, repository.nasAddress())
                                 ?: "Échec de la synchronisation",
+                            long = true,
                         )
                     }
             } finally {
                 _syncing.value = false
             }
         }
+    }
+
+    /** An objet's fiche was opened: it goes on top of « Consultés récemment ». */
+    fun recordViewed(localId: Long) {
+        if (localId <= 0L) return
+        viewModelScope.launch { runCatching { settingsRepository.addRecentlyViewed(localId) } }
+    }
+
+    /** The intro screens were seen or skipped: never shown again by themselves. */
+    fun setOnboardingDone() {
+        viewModelScope.launch { settingsRepository.setOnboardingDone(true) }
     }
 }

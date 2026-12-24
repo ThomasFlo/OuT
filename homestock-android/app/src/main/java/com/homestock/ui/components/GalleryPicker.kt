@@ -1,6 +1,5 @@
 package com.homestock.ui.components
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import com.homestock.ui.feedback.LocalUiMessages
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -70,6 +70,7 @@ fun rememberGalleryPicker(
     onCancel: () -> Unit = {},
 ): () -> Unit {
     val context = LocalContext.current
+    val uiMessages = LocalUiMessages.current
     var pendingUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val currentOnBytes by rememberUpdatedState(onBytes)
     val currentOnCancel by rememberUpdatedState(onCancel)
@@ -85,7 +86,7 @@ fun rememberGalleryPicker(
         if (bytes != null) {
             currentOnBytes(bytes)
         } else {
-            Toast.makeText(context, "Impossible de lire cette image", Toast.LENGTH_SHORT).show()
+            uiMessages.show("Impossible de lire cette image")
         }
     }
 

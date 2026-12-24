@@ -3,20 +3,18 @@ package com.homestock.ui.screens.wine
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.homestock.data.local.ObjetEntity
-import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.WinePriorityDto
 import com.homestock.data.remote.dto.WineStats
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.domain.model.Sites
+import com.homestock.ui.feedback.UiMessages
+import com.homestock.ui.feedback.UndoableActions
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -31,6 +29,8 @@ sealed interface SiteFilter {
 @HiltViewModel
 class WineViewModel @Inject constructor(
     private val repository: HomeStockRepository,
+    private val uiMessages: UiMessages,
+    private val undoableActions: UndoableActions,
 ) : ViewModel() {
 
     val wines: StateFlow<List<ObjetEntity>> = repository.observeWines()
@@ -64,10 +64,6 @@ class WineViewModel @Inject constructor(
     private val _opening = MutableStateFlow<Set<Long>>(emptySet())
     val opening: StateFlow<Set<Long>> = _opening.asStateFlow()
 
-    /** One-shot feedback shown as a snackbar. */
-    private val _messages = Channel<String>(Channel.BUFFERED)
-    val messages: Flow<String> = _messages.receiveAsFlow()
-
     init {
         refreshStats()
         refreshPriority()
@@ -89,31 +85,32 @@ class WineViewModel @Inject constructor(
         _siteFilter.value = filter
     }
 
-    /** Shows [message] in the list's snackbar (e.g. "4 bouteilles ajoutées"). */
+    /** Shows [message] in the app's snackbar (e.g. "4 bouteilles ajoutées"). */
     fun postMessage(message: String) {
-        _messages.trySend(message)
+        uiMessages.show(message)
     }
 
-    /** Called from the main thread only (UI clicks), so the set check is race-free. */
+    /**
+     * « Déboucher », then « Bouteille débouchée · Annuler » (see
+     * [UndoableActions.openBottle]); an undo refreshes the counters and the
+     * priority list again. Called from the main thread only (UI clicks), so
+     * the set check is race-free.
+     */
     fun openBottle(objet: ObjetEntity) {
         if ((objet.vinNombreBouteilles ?: 0) <= 0) return
         val serverId = objet.serverId
         if (serverId == null) {
-            _messages.trySend("Bouteille pas encore synchronisée avec le NAS, réessayez plus tard.")
+            uiMessages.show("Bouteille pas encore synchronisée avec le NAS, réessayez plus tard.")
             return
         }
         if (serverId in _opening.value) return
         _opening.value = _opening.value + serverId
         viewModelScope.launch {
             try {
-                runCatching { repository.openBottle(serverId) }
-                    .onSuccess { _messages.trySend("Bouteille débouchée — santé !") }
-                    .onFailure { e ->
-                        _messages.trySend(
-                            "Impossible de déboucher : " +
-                                (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
-                        )
-                    }
+                undoableActions.openBottle(serverId) {
+                    refreshStats()
+                    refreshPriority()
+                }
             } finally {
                 _opening.value = _opening.value - serverId
                 // Counts and "next bottles to open" both depend on the stock.

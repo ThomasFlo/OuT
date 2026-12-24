@@ -83,7 +83,16 @@ data class SyncStatus(
     val pendingCount: Int = 0,
     val syncing: Boolean = false,
     val onRetry: () -> Unit = {},
-)
+    /**
+     * The problem (offline / pending changes) has lasted long enough to be
+     * shown. Computed once at app level ([rememberSyncBannerDue]) so a
+     * screen that appears later shows the banner at once, without its own
+     * delay.
+     */
+    val bannerDue: Boolean = false,
+) {
+    val hasProblem: Boolean get() = !connected || pendingCount > 0
+}
 
 val LocalSyncStatus = compositionLocalOf { SyncStatus() }
 
@@ -91,28 +100,36 @@ val LocalSyncStatus = compositionLocalOf { SyncStatus() }
 private const val SYNC_BANNER_DELAY_MS = 2_500L
 
 /**
- * One discreet strip shown at app level (under the status bar, above the
- * screen's own header) only while the NAS is unreachable or local changes
- * are waiting: « Hors ligne · 2 modifications en attente · Réessayer ».
- * Nothing at all when everything is in sync. A problem must last a moment
- * before it appears, so the realtime link connecting at start-up or a save
- * being pushed does not flash it.
+ * True once [problem] has lasted [SYNC_BANNER_DELAY_MS], so the realtime
+ * link connecting at start-up or a save being pushed does not flash the
+ * banner. Called once, by the root scaffold.
+ */
+@Composable
+fun rememberSyncBannerDue(problem: Boolean): Boolean {
+    var due by remember { mutableStateOf(false) }
+    LaunchedEffect(problem) {
+        if (problem) {
+            delay(SYNC_BANNER_DELAY_MS)
+            due = true
+        } else {
+            due = false
+        }
+    }
+    return due && problem
+}
+
+/**
+ * One discreet strip, right under each top-level screen's header (and at
+ * app level above the other screens), only while the NAS is unreachable or
+ * local changes are waiting: « Hors ligne · 2 modifications en attente ·
+ * Réessayer ». Nothing at all when everything is in sync, or before the
+ * problem has lasted a moment ([SyncStatus.bannerDue]).
  */
 @Composable
 fun SyncBanner(status: SyncStatus, modifier: Modifier = Modifier) {
     val pending = status.pendingCount
-    val problem = !status.connected || pending > 0
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(problem) {
-        if (problem) {
-            delay(SYNC_BANNER_DELAY_MS)
-            shown = true
-        } else {
-            shown = false
-        }
-    }
     AnimatedVisibility(
-        visible = shown && problem,
+        visible = status.bannerDue && status.hasProblem,
         enter = expandVertically() + fadeIn(),
         exit = shrinkVertically() + fadeOut(),
         modifier = modifier,

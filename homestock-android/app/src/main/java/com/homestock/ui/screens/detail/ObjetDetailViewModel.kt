@@ -11,14 +11,13 @@ import com.homestock.data.remote.dto.VinDto
 import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.domain.model.Categories
+import com.homestock.ui.feedback.UiMessages
+import com.homestock.ui.feedback.UndoableActions
 import com.homestock.util.formatThousands
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,6 +68,8 @@ data class ObjetDetailState(
 @HiltViewModel
 class ObjetDetailViewModel @Inject constructor(
     private val repository: HomeStockRepository,
+    private val uiMessages: UiMessages,
+    private val undoableActions: UndoableActions,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -77,13 +78,9 @@ class ObjetDetailViewModel @Inject constructor(
     private val _state = MutableStateFlow(ObjetDetailState())
     val state: StateFlow<ObjetDetailState> = _state.asStateFlow()
 
-    /** One-shot user feedback (snackbar). */
-    private val _messages = Channel<String>(Channel.BUFFERED)
-    val messages: Flow<String> = _messages.receiveAsFlow()
-
-    // Atomic re-entry guards: the delete/openBottle buttons can be tapped twice
-    // before the UI has a chance to disable them.
-    private val deleteInFlight = AtomicBoolean(false)
+    // Atomic re-entry guard: the openBottle button can be tapped twice
+    // before the UI has a chance to disable it. (A double delete is ignored
+    // by UndoableActions.)
     private val openBottleInFlight = AtomicBoolean(false)
 
     private var enrichmentFetched = false
@@ -270,26 +267,13 @@ class ObjetDetailViewModel @Inject constructor(
     }
 
     /**
-     * Deletes the object. Navigation back happens through [ObjetDetailState.deleted]
-     * (the observed row disappears or is flagged pendingDelete when offline),
-     * so there is exactly one path back to the list.
+     * Deletes the object with « Annuler » (see [UndoableActions.deleteObjet]):
+     * it is hidden at once, so [ObjetDetailState.deleted] turns true and the
+     * screen goes back — exactly one path back to the list.
      */
     fun delete() {
         val objet = _state.value.objet ?: return
-        if (!deleteInFlight.compareAndSet(false, true)) return
-        viewModelScope.launch {
-            try {
-                runCatching { repository.deleteObjet(objet) }
-                    .onFailure { e ->
-                        _messages.trySend(
-                            "Suppression impossible : " +
-                                (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
-                        )
-                    }
-            } finally {
-                deleteInFlight.set(false)
-            }
-        }
+        undoableActions.deleteObjet(objet.localId, objet.nom)
     }
 
     fun openBottle() {
@@ -297,7 +281,7 @@ class ObjetDetailViewModel @Inject constructor(
         if ((objet.vinNombreBouteilles ?: 0) <= 0) return
         val serverId = objet.serverId
         if (serverId == null) {
-            _messages.trySend("Bouteille pas encore synchronisée avec le NAS, réessayez plus tard.")
+            uiMessages.show("Bouteille pas encore synchronisée avec le NAS, réessayez plus tard.")
             return
         }
         if (!openBottleInFlight.compareAndSet(false, true)) return
@@ -305,15 +289,9 @@ class ObjetDetailViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 // The server decrements the count; refreshAll (inside
-                // openBottle) updates Room and the observed row refreshes the UI.
-                runCatching { repository.openBottle(serverId) }
-                    .onSuccess { _messages.trySend("Bouteille débouchée — santé !") }
-                    .onFailure { e ->
-                        _messages.trySend(
-                            "Impossible de déboucher : " +
-                                (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
-                        )
-                    }
+                // openBottle) updates Room and the observed row refreshes the
+                // UI. « Annuler » saves count + 1 the same way.
+                undoableActions.openBottle(serverId)
             } finally {
                 openBottleInFlight.set(false)
                 _state.update { it.copy(openingBottle = false) }

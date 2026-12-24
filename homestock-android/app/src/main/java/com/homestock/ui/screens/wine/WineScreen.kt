@@ -38,8 +38,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -49,7 +47,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,11 +67,13 @@ import com.homestock.data.remote.dto.WinePriorityDto
 import com.homestock.domain.model.Sites
 import com.homestock.domain.model.WineTypes
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.SectionHeader
 import com.homestock.ui.components.SiteBadge
+import com.homestock.ui.components.SyncBanner
 import com.homestock.ui.components.rememberConfirmHaptic
+import com.homestock.ui.feedback.LocalUiMessages
 import com.homestock.ui.theme.extendedColors
-import kotlinx.coroutines.launch
 
 /** How the photo import starts: camera or gallery (route argument). */
 enum class WineImportSource(val arg: String) {
@@ -83,6 +82,9 @@ enum class WineImportSource(val arg: String) {
 }
 
 /**
+ * « Vins » tab: the wine cellar.
+ *
+ * @param onBack shows a back arrow when non-null (null as a tab root).
  * @param onImportPhoto opens the photo import (review screen) with the
  *   chosen source.
  * @param importMessage one-shot result of the photo import ("4 bouteilles
@@ -91,7 +93,7 @@ enum class WineImportSource(val arg: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WineScreen(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onObjet: (Long) -> Unit = {},
     onAddBottle: () -> Unit = {},
     onImportPhoto: (WineImportSource) -> Unit = {},
@@ -108,14 +110,9 @@ fun WineScreen(
     val priority by viewModel.priority.collectAsStateWithLifecycle()
     val opening by viewModel.opening.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val uiMessages = LocalUiMessages.current
     var confirmOpen by remember { mutableStateOf<ObjetEntity?>(null) }
     var choosingImportSource by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
-    }
 
     // Back from the photo import: say how many bottles were added, and
     // refresh the counters (the new bottles change them).
@@ -170,13 +167,14 @@ fun WineScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Cave à vins", modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                        }
                     }
                 },
             )
@@ -194,12 +192,10 @@ fun WineScreen(
                         if (connected) {
                             choosingImportSource = true
                         } else {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "Hors ligne : l'import par photo a besoin du NAS. " +
-                                        "Réessayez une fois connecté.",
-                                )
-                            }
+                            uiMessages.show(
+                                "Hors ligne : l'import par photo a besoin du NAS. " +
+                                    "Réessayez une fois connecté.",
+                            )
                         }
                     },
                     icon = { Icon(Icons.Filled.AddAPhoto, contentDescription = null) },
@@ -220,8 +216,10 @@ fun WineScreen(
             }
         },
     ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+        SyncBanner(LocalSyncStatus.current)
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
+            Modifier.fillMaxSize(),
             // Keep the last bottle clear of the two stacked FABs.
             contentPadding = PaddingValues(bottom = 160.dp),
         ) {
@@ -361,6 +359,7 @@ fun WineScreen(
                     }
                 }
             }
+        }
         }
     }
 

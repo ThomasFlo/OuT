@@ -1,6 +1,5 @@
 package com.homestock.ui.screens.settings
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,8 +46,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,12 +86,13 @@ import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.ReorderableColumn
 import com.homestock.ui.components.SitePicker
+import com.homestock.ui.components.SyncBanner
 import com.homestock.ui.components.ZONE_COLORS
 import com.homestock.ui.components.ZoneIcons
 import com.homestock.ui.components.needsNotificationPermission
 import com.homestock.ui.components.parseColor
-import com.homestock.ui.components.showWithSettingsAction
 import com.homestock.ui.components.zoneColorLabel
+import com.homestock.ui.feedback.LocalUiMessages
 import com.homestock.ui.theme.supportsDynamicColor
 import com.homestock.update.UpdateCard
 import com.homestock.update.UpdateViewModel
@@ -104,18 +103,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Paramètres. Everyday items first (mise à jour, profil, apparence,
- * notifications, voix, zones, catégories, version); the technical ones
+ * Réglages. Everyday items first (mise à jour, profil, apparence,
+ * notifications, voix, zones, catégories, aide, version); the technical ones
  * (adresse du NAS, mode debug, export / import) sit in a collapsed
  * « Avancé » section at the bottom.
  *
  * @param updateViewModel the activity-scoped one (see HomeStockRoot), so the
  *   card here and the badge on the tab show the same state.
+ * @param onReplayOnboarding « Revoir la présentation »: the 3 intro screens.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     updateViewModel: UpdateViewModel,
+    onReplayOnboarding: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -127,7 +128,7 @@ fun SettingsScreen(
     val connected = LocalSyncStatus.current.connected
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val uiMessages = LocalUiMessages.current
 
     // Android 13+: notifications need a runtime permission. Re-checked on
     // every resume so coming back from the system settings updates the hint.
@@ -152,12 +153,9 @@ fun SettingsScreen(
             // Without the permission the alerts can't show: keep the switch
             // honest and point to the system settings.
             viewModel.setNotificationsEnabled(false)
-            scope.launch {
-                snackbarHostState.showWithSettingsAction(
-                    context,
-                    "Notifications refusées : autorisez-les dans les paramètres Android.",
-                )
-            }
+            uiMessages.showWithSettingsAction(
+                "Notifications refusées : autorisez-les dans les paramètres Android.",
+            )
         }
     }
     fun requestNotificationPermission() {
@@ -178,7 +176,7 @@ fun SettingsScreen(
 
     LaunchedEffect(message) {
         message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            uiMessages.show(it)
             viewModel.clearMessage()
         }
     }
@@ -195,15 +193,14 @@ fun SettingsScreen(
                         ?: throw java.io.IOException("Impossible d'ouvrir le fichier choisi")
                     stream.use { it.write(json.toByteArray()) }
                 }
-                Toast.makeText(context, "Export terminé", Toast.LENGTH_SHORT).show()
+                uiMessages.show("Export terminé")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(
-                    context,
+                uiMessages.show(
                     "Échec de l'export : ${apiErrorMessage(e) ?: "erreur inconnue"}",
-                    Toast.LENGTH_LONG,
-                ).show()
+                    long = true,
+                )
             }
         }
     }
@@ -217,33 +214,39 @@ fun SettingsScreen(
                         ?.bufferedReader()?.use { it.readText() }
                 }
                 if (text.isNullOrBlank()) {
-                    Toast.makeText(context, "Fichier vide ou illisible", Toast.LENGTH_SHORT).show()
+                    uiMessages.show("Fichier vide ou illisible")
                 } else {
                     viewModel.importJson(text)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Toast.makeText(
-                    context,
+                uiMessages.show(
                     "Lecture du fichier impossible : ${e.message ?: "erreur inconnue"}",
-                    Toast.LENGTH_LONG,
-                ).show()
+                    long = true,
+                )
             }
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
+    // Header and offline banner stay put; the settings scroll below them.
+    Text(
+        "Réglages",
+        style = MaterialTheme.typography.headlineMedium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+            .semantics { heading() },
+    )
+    SyncBanner(LocalSyncStatus.current)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            "Paramètres",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.semantics { heading() },
-        )
-
         // « Installer la mise à jour (version X) » when the NAS has one.
         UpdateCard(updateViewModel)
 
@@ -467,6 +470,14 @@ fun SettingsScreen(
         }
 
         HorizontalDivider()
+        SettingsSectionTitle("Aide")
+        OutlinedButton(onClick = onReplayOnboarding) {
+            Icon(Icons.Filled.Slideshow, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Revoir la présentation")
+        }
+
+        HorizontalDivider()
         SettingsSectionTitle("Version")
         VersionSection(updateViewModel)
 
@@ -561,10 +572,6 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(24.dp))
     }
-    SnackbarHost(
-        hostState = snackbarHostState,
-        modifier = Modifier.align(Alignment.BottomCenter),
-    )
     }
 
     editingZone?.let { zone ->

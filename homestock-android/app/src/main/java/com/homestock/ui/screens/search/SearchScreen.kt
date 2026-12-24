@@ -1,5 +1,8 @@
 package com.homestock.ui.screens.search
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,60 +12,88 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.homestock.data.local.ZoneEntity
+import com.homestock.domain.model.SearchResult
+import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.MicButton
 import com.homestock.ui.components.ObjetResultCard
-import com.homestock.domain.model.SearchResult
 import com.homestock.ui.components.SectionHeader
-import com.homestock.ui.components.ZoneCard
+import com.homestock.ui.components.SyncBanner
+import com.homestock.ui.components.ZoneIcons
+import com.homestock.ui.components.parseColor
 import com.homestock.ui.components.rememberConfirmHaptic
-import com.homestock.ui.components.showWithSettingsAction
-import kotlinx.coroutines.launch
+import com.homestock.ui.feedback.LocalUiMessages
+import com.homestock.ui.theme.extendedColors
 
-/** Bottom space so the "Ajouter" FAB never hides the last card. */
-private val FabClearance = PaddingValues(bottom = 88.dp)
+/** Bottom space so the « Où est… ? » FAB never hides the last card. */
+private val FabClearance = PaddingValues(bottom = 104.dp)
+
+/** Zones shown as chips on Accueil (the most used); the rest is one tap away in Maison. */
+private const val MAX_ZONE_CHIPS = 6
 
 /**
+ * Accueil: search field, « Où est… ? » voice panel, recently opened /
+ * added objets, expiring products and the most used zones.
+ *
  * @param onAddNamed opens the add flow with the name pre-filled (offered
  *   when a search finds nothing: « Ajouter « perceuse » »).
+ * @param onAllZones the « +N » zone chip: the Maison tab.
+ * @param startVoice set when launched from the « Où est… ? » launcher
+ *   shortcut: the voice panel opens, already listening;
+ *   [onVoiceStartConsumed] clears the request.
  */
 @Composable
 fun SearchScreen(
@@ -71,6 +102,7 @@ fun SearchScreen(
     onAdd: () -> Unit,
     onAddNamed: (String) -> Unit,
     onAddVoice: (String?, Long?, String?, Int?) -> Unit,
+    onAllZones: () -> Unit = {},
     startVoice: Boolean = false,
     onVoiceStartConsumed: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
@@ -80,18 +112,14 @@ fun SearchScreen(
     val searching by viewModel.searching.collectAsStateWithLifecycle()
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val recent by viewModel.recent.collectAsStateWithLifecycle()
+    val recentlyViewed by viewModel.recentlyViewed.collectAsStateWithLifecycle()
     val expiring by viewModel.expiringSoon.collectAsStateWithLifecycle()
     val voiceLang by viewModel.voiceLanguage.collectAsStateWithLifecycle()
     val debugMode by viewModel.debugMode.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    // Launched from the "Où est… ?" shortcut: whatever is said is treated as
-    // a "où est X ?" lookup (spoken answer + fiche), even without the
-    // "où est" prefix.
-    var shortcutWhereIs by remember { mutableStateOf(false) }
+    val uiMessages = LocalUiMessages.current
+    // Not saveable: after a rotation the panel is simply closed.
+    var voicePanelOpen by remember { mutableStateOf(false) }
 
     // Voice "où est X" emits a one-shot localId to navigate into the fiche
     // after speaking the location aloud.
@@ -99,19 +127,34 @@ fun SearchScreen(
         viewModel.navigateToObjet.collect { localId -> onObjet(localId) }
     }
 
+    // Launcher shortcut « Où est… ? »: the same panel, already listening.
+    LaunchedEffect(startVoice) {
+        if (startVoice) {
+            voicePanelOpen = true
+            onVoiceStartConsumed()
+        }
+    }
+
+    fun runVoiceIntent(intent: VoiceIntent) {
+        when (intent) {
+            is VoiceIntent.Search -> viewModel.search(intent.query)
+            is VoiceIntent.WhereIs -> viewModel.whereIs(intent.query)
+            is VoiceIntent.Add -> onAddVoice(
+                intent.command.nom,
+                intent.command.zoneId,
+                intent.command.emplacement,
+                intent.command.quantite,
+            )
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            // Header. The offline / sync state is the app-level banner above.
-            Text(
-                stringResource(com.homestock.R.string.app_name),
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .semantics { heading() },
-            )
+            HomeHeader(onAdd = onAdd)
+            SyncBanner(LocalSyncStatus.current)
 
-            // Prominent search bar with clear + mic.
+            // Search field with clear + mic (the mic here keeps the
+            // "search / où est / range X dans Y" behaviour).
             OutlinedTextField(
                 value = query,
                 onValueChange = viewModel::onQueryChange,
@@ -132,41 +175,15 @@ fun SearchScreen(
                         }
                         MicButton(
                             language = voiceLang,
-                            autoStart = startVoice,
-                            onAutoStartConsumed = {
-                                shortcutWhereIs = true
-                                onVoiceStartConsumed()
-                            },
                             onResult = { text ->
                                 confirmHaptic()
-                                val intent = viewModel.classifyVoice(text)
-                                val fromShortcut = shortcutWhereIs
-                                shortcutWhereIs = false
-                                when {
-                                    fromShortcut && intent is VoiceIntent.Search ->
-                                        viewModel.whereIs(text)
-                                    intent is VoiceIntent.Search -> viewModel.search(intent.query)
-                                    intent is VoiceIntent.WhereIs -> viewModel.whereIs(intent.query)
-                                    intent is VoiceIntent.Add -> onAddVoice(
-                                        intent.command.nom,
-                                        intent.command.zoneId,
-                                        intent.command.emplacement,
-                                        intent.command.quantite,
-                                    )
-                                }
+                                runVoiceIntent(viewModel.classifyVoice(text))
                             },
-                            onError = { message ->
-                                shortcutWhereIs = false
-                                scope.launch { snackbarHostState.showSnackbar(message) }
-                            },
+                            onError = { message -> uiMessages.show(message) },
                             onPermissionDenied = {
-                                shortcutWhereIs = false
-                                scope.launch {
-                                    snackbarHostState.showWithSettingsAction(
-                                        context,
-                                        "Autorisez le micro pour la recherche vocale.",
-                                    )
-                                }
+                                uiMessages.showWithSettingsAction(
+                                    "Autorisez le micro pour la recherche vocale.",
+                                )
                             },
                         )
                     }
@@ -189,25 +206,79 @@ fun SearchScreen(
                     debugMode = debugMode,
                 )
             } else {
-                Dashboard(zones, recent, expiring, viewModel, onObjet, onZone)
+                Dashboard(
+                    zones = zones,
+                    recentlyViewed = recentlyViewed,
+                    recent = recent,
+                    expiring = expiring,
+                    viewModel = viewModel,
+                    onObjet = onObjet,
+                    onZone = onZone,
+                    onAllZones = onAllZones,
+                )
             }
         }
 
+        // The app's main question, in the thumb zone.
         ExtendedFloatingActionButton(
-            onClick = onAdd,
-            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-            text = { Text("Ajouter") },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        )
-
-        SnackbarHost(
-            hostState = snackbarHostState,
+            onClick = { voicePanelOpen = true },
+            icon = {
+                Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(28.dp))
+            },
+            text = {
+                Text(
+                    "Où est… ?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 80.dp),
+                .padding(16.dp)
+                .heightIn(min = 64.dp),
         )
+    }
+
+    if (voicePanelOpen) {
+        VoiceSearchSheet(
+            language = voiceLang,
+            onResult = { text ->
+                confirmHaptic()
+                runVoiceIntent(viewModel.classifyWhereVoice(text))
+            },
+            onDismiss = { voicePanelOpen = false },
+            onPermissionDenied = {
+                uiMessages.showWithSettingsAction("Autorisez le micro pour demander « Où est… ? ».")
+            },
+        )
+    }
+}
+
+/** « oùT » and the « + Ajouter » action (top right). */
+@Composable
+private fun HomeHeader(onAdd: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(com.homestock.R.string.app_name),
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { heading() },
+        )
+        FilledTonalButton(onClick = onAdd) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = null,
+                modifier = Modifier.size(ButtonDefaults.IconSize),
+            )
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text("Ajouter")
+        }
     }
 }
 
@@ -284,27 +355,151 @@ private fun SearchResults(
 
 @Composable
 private fun Dashboard(
-    zones: List<com.homestock.data.local.ZoneEntity>,
+    zones: List<ZoneEntity>,
+    recentlyViewed: List<SearchResult>,
     recent: List<SearchResult>,
     expiring: List<SearchResult>,
     viewModel: SearchViewModel,
     onObjet: (Long) -> Unit,
     onZone: (Long) -> Unit,
+    onAllZones: () -> Unit,
 ) {
+    var expiringOpen by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = FabClearance) {
+        if (zones.isNotEmpty()) {
+            item { SectionHeader("Zones") }
+            item { ZoneChipsRow(zones, onZone, onAllZones) }
+        }
         if (expiring.isNotEmpty()) {
-            item { SectionHeader("Bientôt périmés") }
-            items(expiring) { r -> DashboardCard(r, viewModel, onObjet) }
+            item {
+                ExpiringEntry(
+                    count = expiring.size,
+                    expanded = expiringOpen,
+                    onToggle = { expiringOpen = !expiringOpen },
+                )
+            }
+            if (expiringOpen) {
+                items(expiring) { r -> DashboardCard(r, viewModel, onObjet) }
+            }
+        }
+        if (recentlyViewed.isNotEmpty()) {
+            item { SectionHeader("Consultés récemment") }
+            items(recentlyViewed) { r -> DashboardCard(r, viewModel, onObjet) }
         }
         if (recent.isNotEmpty()) {
             item { SectionHeader("Récemment ajoutés") }
             items(recent) { r -> DashboardCard(r, viewModel, onObjet) }
         }
-        item { SectionHeader("Zones") }
-        items(zones) { z ->
-            ZoneCard(z.nom, z.couleur, z.nbObjets, onClick = { onZone(z.id) }, icone = z.icone)
+        if (recentlyViewed.isEmpty() && recent.isEmpty()) {
+            item { EmptyHomeHint() }
         }
     }
+}
+
+/** The most used zones (by number of objets) as chips, then « +N » → Maison. */
+@Composable
+private fun ZoneChipsRow(
+    zones: List<ZoneEntity>,
+    onZone: (Long) -> Unit,
+    onAllZones: () -> Unit,
+) {
+    val top = remember(zones) { zones.sortedByDescending { it.nbObjets }.take(MAX_ZONE_CHIPS) }
+    val more = zones.size - top.size
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        top.forEach { zone ->
+            AssistChip(
+                onClick = { onZone(zone.id) },
+                label = { Text(zone.nom, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = {
+                    Box(
+                        Modifier
+                            .size(20.dp)
+                            .background(parseColor(zone.couleur), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            ZoneIcons.vectorFor(zone.icone),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                },
+            )
+        }
+        if (more > 0) {
+            AssistChip(
+                onClick = onAllZones,
+                label = { Text("+$more") },
+                modifier = Modifier.semantics {
+                    contentDescription = if (more == 1) "1 autre zone" else "$more autres zones"
+                },
+            )
+        }
+    }
+}
+
+/** Compact « ⚠ 2 produits bientôt périmés › »; a tap shows / hides them. */
+@Composable
+private fun ExpiringEntry(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    val label = if (count == 1) "1 produit bientôt périmé" else "$count produits bientôt périmés"
+    Surface(
+        color = MaterialTheme.extendedColors.warningContainer,
+        contentColor = MaterialTheme.extendedColors.onWarningContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            Modifier
+                .clickable(
+                    onClickLabel = if (expanded) "Masquer" else "Afficher",
+                    onClick = onToggle,
+                )
+                .semantics(mergeDescendants = true) {
+                    stateDescription = if (expanded) "Liste affichée" else "Liste masquée"
+                }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowDown
+                else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+            )
+        }
+    }
+}
+
+/** First steps, while there is nothing recent to show. */
+@Composable
+private fun EmptyHomeHint() {
+    Text(
+        "Ajoutez vos objets avec « Ajouter », puis retrouvez-les en touchant « Où est… ? » " +
+            "et en disant simplement leur nom.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 24.dp),
+    )
 }
 
 /** A located objet of the home screen: name, then "Zone › Emplacement" (+ site). */

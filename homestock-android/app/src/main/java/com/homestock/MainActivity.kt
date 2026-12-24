@@ -64,5 +64,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Action of the static "Où est… ?" shortcut (res/xml/shortcuts.xml). */
         const val ACTION_VOICE_SEARCH = "com.homestock.action.VOICE_SEARCH"
+
+        /**
+         * android:shortcutId of that shortcut; the onboarding pins the same
+         * id on the home screen (no duplicate).
+         */
+        const val SHORTCUT_VOICE_SEARCH_ID = "voice_search"
     }
 }

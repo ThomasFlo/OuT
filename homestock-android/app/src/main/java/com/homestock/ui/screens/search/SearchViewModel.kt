@@ -13,6 +13,7 @@ import com.homestock.voice.ParsedCommand
 import com.homestock.voice.TtsManager
 import com.homestock.voice.VoiceParser
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -38,6 +41,7 @@ sealed interface VoiceIntent {
     data class WhereIs(val query: String) : VoiceIntent
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val repository: HomeStockRepository,
@@ -55,7 +59,12 @@ class SearchViewModel @Inject constructor(
     val query: StateFlow<String> = _query.asStateFlow()
 
     private val _results = MutableStateFlow<List<SearchResult>>(emptyList())
-    val results: StateFlow<List<SearchResult>> = _results.asStateFlow()
+
+    /** The last search, minus objets deleted since (« Annuler » brings them back). */
+    val results: StateFlow<List<SearchResult>> =
+        combine(_results, repository.hiddenObjetIds) { results, hidden ->
+            if (hidden.isEmpty()) results else results.filterNot { it.objet.localId in hidden }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _searching = MutableStateFlow(false)
     val searching: StateFlow<Boolean> = _searching.asStateFlow()
@@ -88,6 +97,16 @@ class SearchViewModel @Inject constructor(
     /** "Bientôt périmés", located the same way. */
     val expiringSoon: StateFlow<List<SearchResult>> =
         combine(repository.observeExpiringSoon(7), places) { objets, p -> objets.map(p::locate) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** "Consultés récemment" (fiches opened lately, most recent first), located. */
+    val recentlyViewed: StateFlow<List<SearchResult>> =
+        combine(
+            settingsRepository.recentlyViewed.flatMapLatest { ids ->
+                if (ids.isEmpty()) flowOf(emptyList()) else repository.observeObjetsByLocalIds(ids)
+            },
+            places,
+        ) { objets, p -> objets.map(p::locate) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -131,20 +150,29 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    /** Decide whether a spoken phrase is a "où est X", an "add", or a plain search. */
+    /**
+     * Mic of the search field: a "où est X" / "je cherche X" / "tu as vu X"
+     * question (spoken answer + fiche), an "add" command, or a plain search.
+     */
     fun classifyVoice(text: String): VoiceIntent {
-        val lower = text.trim().lowercase()
-        val isAdd = listOf("range", "ranger", "mets", "ajoute", "place").any {
-            lower.startsWith(it)
-        }
-        if (isAdd) return VoiceIntent.Add(parser.parseAddCommand(text, zones.value))
+        if (isAddCommand(text)) return VoiceIntent.Add(parser.parseAddCommand(text, zones.value))
+        val subject = whereSubject(text)
+        return if (subject != null) VoiceIntent.WhereIs(subject) else VoiceIntent.Search(text)
+    }
 
-        // "Où est X" / "où sont X" / "où se trouve X" — these are lookup
-        // questions: we want a spoken answer plus the fiche. stripQuestionWords
-        // (in the repository) handles the actual term cleanup before searching.
-        val isWhere = lower.startsWith("où ") || lower.startsWith("ou ") ||
-            lower.startsWith("où est") || lower.startsWith("ou est")
-        return if (isWhere) VoiceIntent.WhereIs(text) else VoiceIntent.Search(text)
+    /**
+     * « Où est… ? » panel: everything is a "where" question — "où est…",
+     * "où sont…", "je cherche…", "tu as vu…" or just an object's name — and
+     * gets a spoken answer, except an explicit "range X dans Y".
+     */
+    fun classifyWhereVoice(text: String): VoiceIntent {
+        if (isAddCommand(text)) return VoiceIntent.Add(parser.parseAddCommand(text, zones.value))
+        return VoiceIntent.WhereIs(whereSubject(text) ?: cleanSubject(text))
+    }
+
+    private fun isAddCommand(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        return listOf("range ", "ranger ", "mets ", "ajoute ", "place ").any { lower.startsWith(it) }
     }
 
     /**
@@ -242,6 +270,67 @@ private fun formatLocationSentence(result: SearchResult, query: String): String 
         emplacementNom = result.emplacementNom,
         site = result.zoneSite,
     )
+
+/**
+ * Leading question forms of a "where is it" phrase (lowercase, ’ → '). Each
+ * must be followed by a space or the end: "cherche-pôle" is a tool, not a
+ * question. Longer forms come first ("sont rangés" before "sont").
+ */
+private val WHERE_PREFIX = Regex(
+    "^(?:(?:dis[- ]moi|dites[- ]moi|sais[- ]tu|tu sais|est[- ]ce que tu sais)\\s+)?" +
+        "(?:o[uù](?:\\s+est[- ]ce\\s+qu(?:e|'))?" +
+        "(?:\\s*(?:est rangée?s?|sont rangée?s|se trouve(?:nt)?|j'ai (?:mis|rangée?s?)|" +
+        "ai[- ]je (?:mis|rangée?s?)|on a (?:mis|rangée?s?)|tu as (?:mis|rangée?s?)|" +
+        "as[- ]tu (?:mis|rangée?s?)|(?:il|elle) (?:y a|est)|(?:ils|elles) sont|y a[- ]t[- ]il|" +
+        "(?:je|on) (?:peux |peut )?trouve(?:r)?|puis[- ]je trouver|trouver|est|sont))?" +
+        "|je (?:re)?cherche|on cherche|je ne (?:trouve|retrouve) (?:plus|pas)" +
+        "|je (?:trouve|retrouve) (?:plus|pas)|j'arrive pas à trouver|je n'arrive pas à trouver" +
+        "|(?:est[- ]ce que )?(?:tu as|t'as|vous avez) vu|as[- ]tu vu|avez[- ]vous vu" +
+        "|cherche|trouve[- ]moi|montre[- ]moi)(?=\\s|$)\\s*",
+)
+
+/** Trailing "… il est où ?" / "… c'est où ?". */
+private val WHERE_SUFFIX = Regex(
+    "\\s*(?:,\\s*)?(?:(?:il|elle|ils|elles)\\s+(?:est|sont)|c'est|est|sont)\\s+o[uù]$",
+)
+
+private val POLITE_SUFFIX = Regex("\\s*(?:,\\s*)?(?:s'il (?:te|vous) pla[iî]t|stp|svp)$")
+
+/** "le marteau" → "marteau", "l'escabeau" → "escabeau", but "lessive" stays. */
+private val LEADING_DETERMINER = Regex(
+    "^(?:(?:le|la|les|un|une|des|du|de la|mon|ma|mes|ton|ta|tes|notre|nos|votre|vos)\\s+" +
+        "|l'|de l')",
+)
+
+/**
+ * The object of a "where" question — "Où est le tournevis ?" →
+ * "tournevis", "je cherche mes clés" → "clés", "le passeport, il est où ?"
+ * → "passeport" — or null when [text] is not phrased as one.
+ */
+internal fun whereSubject(text: String): String? {
+    val normalized = normalizePhrase(text)
+    val prefix = WHERE_PREFIX.find(normalized)?.takeIf { it.value.isNotBlank() }
+    val withoutPrefix = if (prefix != null) normalized.substring(prefix.range.last + 1) else normalized
+    val suffix = WHERE_SUFFIX.find(withoutPrefix)
+    if (prefix == null && suffix == null) return null
+    val core = if (suffix != null) withoutPrefix.substring(0, suffix.range.first) else withoutPrefix
+    return cleanSubject(core).ifBlank { null }
+}
+
+/** "Le passeport ?" → "passeport": punctuation, politeness and articles removed. */
+internal fun cleanSubject(text: String): String =
+    normalizePhrase(text)
+        .replace(POLITE_SUFFIX, "")
+        .replace(LEADING_DETERMINER, "")
+        .trim(' ', ',', '?', '!', '.')
+        .ifBlank { text.trim() }
+
+private fun normalizePhrase(text: String): String =
+    text.trim()
+        .lowercase(Locale.FRANCE)
+        .replace('’', '\'')
+        .trimEnd('?', '!', '.', ' ')
+        .replace(Regex("\\s+"), " ")
 
 /**
  * Strip the same French question/article words the server-side search ranker

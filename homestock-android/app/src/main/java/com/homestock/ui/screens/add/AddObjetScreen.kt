@@ -1,6 +1,5 @@
 package com.homestock.ui.screens.add
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,8 +23,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -34,12 +31,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -50,8 +45,7 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.ui.components.CameraCapture
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.rememberConfirmHaptic
-import com.homestock.ui.components.showWithSettingsAction
-import kotlinx.coroutines.launch
+import com.homestock.ui.feedback.LocalUiMessages
 
 private enum class CameraTarget { NONE, OBJET, EMPLACEMENT }
 
@@ -70,21 +64,14 @@ fun AddObjetScreen(
     viewModel: AddObjetViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val uiMessages = LocalUiMessages.current
     var cameraTarget by remember { mutableStateOf(CameraTarget.NONE) }
     val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
         if (!granted) {
             // Reset, otherwise cameraTarget stays set and the next tap on
             // "Caméra" no longer triggers anything.
             cameraTarget = CameraTarget.NONE
-            scope.launch {
-                snackbarHostState.showWithSettingsAction(
-                    context,
-                    "Autorisez la caméra pour prendre une photo.",
-                )
-            }
+            uiMessages.showWithSettingsAction("Autorisez la caméra pour prendre une photo.")
         }
     }
     val confirmHaptic = rememberConfirmHaptic()
@@ -132,7 +119,6 @@ fun AddObjetScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -179,9 +165,7 @@ fun AddObjetScreen(
                         onClick = {
                             viewModel.save { warning ->
                                 confirmHaptic()
-                                warning?.let {
-                                    Toast.makeText(context, it, Toast.LENGTH_LONG).show()
-                                }
+                                warning?.let { uiMessages.show(it, long = true) }
                                 onDone()
                             }
                         },
@@ -282,7 +266,7 @@ fun AddObjetScreen(
     if (showDeleteConfirm) {
         ConfirmDialog(
             title = "Supprimer « ${state.nom.ifBlank { "cet objet" }} » ?",
-            message = "Cette action est définitive.",
+            message = "Vous pourrez annuler pendant quelques secondes.",
             confirmLabel = "Supprimer",
             destructive = true,
             onConfirm = {

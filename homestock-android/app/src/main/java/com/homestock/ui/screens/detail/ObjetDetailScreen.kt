@@ -35,8 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -101,12 +99,7 @@ fun ObjetDetailScreen(
     val confirmHaptic = rememberConfirmHaptic()
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showOpenBottleConfirm by remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-
-    LaunchedEffect(Unit) {
-        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
-    }
 
     // The object was deleted (here, from the editor, or on the other phone):
     // leave the stale fiche. Waiting for RESUMED makes sure we pop this
@@ -115,8 +108,9 @@ fun ObjetDetailScreen(
         if (state.deleted && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) onBack()
     }
 
+    // Feedback (« « Tournevis » supprimé · Annuler »…) goes to the app-level
+    // snackbar (UiMessages), which outlives this screen.
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             androidx.compose.material3.TopAppBar(
                 title = {
@@ -237,7 +231,7 @@ fun ObjetDetailScreen(
     if (showDeleteConfirm && objet != null) {
         ConfirmDialog(
             title = "Supprimer « ${objet.nom} » ?",
-            message = "Cette action est définitive.",
+            message = "Vous pourrez annuler pendant quelques secondes.",
             confirmLabel = "Supprimer",
             destructive = true,
             onConfirm = {

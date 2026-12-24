@@ -1,6 +1,5 @@
 package com.homestock.ui.screens.zones
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,8 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,11 +44,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -69,9 +64,8 @@ import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.ObjetResultCard
 import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.NasRequiredHint
-import com.homestock.ui.components.showWithSettingsAction
+import com.homestock.ui.feedback.LocalUiMessages
 import com.homestock.util.matchesAllTerms
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
@@ -87,24 +81,17 @@ fun ZoneDetailScreen(
     val zoneNom by viewModel.zoneNom.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val uiMessages = LocalUiMessages.current
 
     var categoryFilter by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var confirmDeleteEmp by remember { mutableStateOf<EmplacementEntity?>(null) }
     var capturingPhoto by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
         if (!granted) {
             // Reset so the "Caméra" button of the dialog works again.
             capturingPhoto = false
-            scope.launch {
-                snackbarHostState.showWithSettingsAction(
-                    context,
-                    "Autorisez la caméra pour photographier l'emplacement.",
-                )
-            }
+            uiMessages.showWithSettingsAction("Autorisez la caméra pour photographier l'emplacement.")
         }
     }
 
@@ -113,7 +100,7 @@ fun ZoneDetailScreen(
 
     LaunchedEffect(message) {
         message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            uiMessages.show(it)
             viewModel.clearMessage()
         }
     }
@@ -150,7 +137,6 @@ fun ZoneDetailScreen(
     val grouped = filtered.groupBy { it.emplacementId }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {

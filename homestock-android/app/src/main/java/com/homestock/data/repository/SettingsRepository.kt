@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.homestock.data.remote.NasAddress
 import com.homestock.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "homestock_settings")
@@ -32,6 +33,12 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** Material You: the phone's wallpaper colours (Android 12+). On by default. */
     val dynamicColor: Boolean = true,
+    /**
+     * The 3 intro screens were seen (or skipped). Only a first setup made
+     * with this version sets it to false: people who already used the app
+     * are not shown them (Réglages › « Revoir la présentation »).
+     */
+    val onboardingDone: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -49,6 +56,10 @@ class SettingsRepository(private val context: Context) {
         val LAST_WINE_EMPLACEMENT = longPreferencesKey("last_wine_emplacement")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+
+        /** « Consultés récemment »: objet local ids, most recent first ("12,5,40"). */
+        val RECENTLY_VIEWED = stringPreferencesKey("recently_viewed")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -65,7 +76,22 @@ class SettingsRepository(private val context: Context) {
             lastWineEmplacementId = p[Keys.LAST_WINE_EMPLACEMENT],
             themeMode = ThemeMode.fromKey(p[Keys.THEME_MODE]),
             dynamicColor = p[Keys.DYNAMIC_COLOR] ?: true,
+            onboardingDone = p[Keys.ONBOARDING_DONE] ?: true,
         )
+    }
+
+    /**
+     * Objets opened recently (local ids, most recent first, at most
+     * [MAX_RECENTLY_VIEWED]). Local ids are stable across syncs: a refresh
+     * updates rows in place, and they are never reused.
+     */
+    val recentlyViewed: Flow<List<Long>> = context.dataStore.data
+        .map { p -> parseIds(p[Keys.RECENTLY_VIEWED]) }
+        .distinctUntilChanged()
+
+    suspend fun addRecentlyViewed(localId: Long) = context.dataStore.edit {
+        val ids = listOf(localId) + parseIds(it[Keys.RECENTLY_VIEWED]).filter { id -> id != localId }
+        it[Keys.RECENTLY_VIEWED] = ids.take(MAX_RECENTLY_VIEWED).joinToString(",")
     }
 
     suspend fun setNas(host: String, port: Int) = context.dataStore.edit {
@@ -91,7 +117,15 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setSetupCompleted(done: Boolean) = context.dataStore.edit {
+        // A first setup is followed by the intro screens (once).
+        if (done && it[Keys.SETUP] != true && it[Keys.ONBOARDING_DONE] == null) {
+            it[Keys.ONBOARDING_DONE] = false
+        }
         it[Keys.SETUP] = done
+    }
+
+    suspend fun setOnboardingDone(done: Boolean) = context.dataStore.edit {
+        it[Keys.ONBOARDING_DONE] = done
     }
 
     suspend fun setDebugMode(enabled: Boolean) = context.dataStore.edit {
@@ -108,5 +142,12 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDynamicColor(enabled: Boolean) = context.dataStore.edit {
         it[Keys.DYNAMIC_COLOR] = enabled
+    }
+
+    private fun parseIds(raw: String?): List<Long> =
+        raw?.split(',')?.mapNotNull { it.trim().toLongOrNull() }.orEmpty()
+
+    companion object {
+        const val MAX_RECENTLY_VIEWED = 8
     }
 }

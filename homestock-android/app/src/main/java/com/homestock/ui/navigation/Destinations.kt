@@ -1,18 +1,30 @@
 package com.homestock.ui.navigation
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WineBar
 import androidx.compose.ui.graphics.vector.ImageVector
 
 object Routes {
+    /** « Accueil » tab: search, « Où est… ? », recent objets (start destination). */
     const val SEARCH = "search"
+
+    /** « Maison » tab: the zones. */
     const val ZONES = "zones"
+
+    /** Category grid: no longer a tab, opened from « Maison » (back arrow). */
     const val CATEGORIES = "categories"
+
+    /** « Réglages » tab. */
     const val SETTINGS = "settings"
     const val SETUP = "setup"
+
+    /** The 3 intro screens (first run, or Réglages › « Revoir la présentation »). */
+    const val ONBOARDING = "onboarding"
+
+    /** « Vins » tab: the wine cellar. */
     const val WINE = "wine"
     const val ADD_WINE = "wine/add"
 
@@ -74,9 +86,15 @@ object Routes {
     fun editObjet(localId: Long) = "objet/$localId/edit"
 }
 
+/** The 4 bottom tabs: Accueil · Maison · Vins · Réglages. */
 enum class BottomTab(val route: String, val label: String, val icon: ImageVector) {
-    SEARCH(Routes.SEARCH, "Rechercher", Icons.Filled.Search),
-    ZONES(Routes.ZONES, "Zones", Icons.Filled.Home),
-    CATEGORIES(Routes.CATEGORIES, "Catégories", Icons.Filled.Category),
-    SETTINGS(Routes.SETTINGS, "Paramètres", Icons.Filled.Settings),
+    HOME(Routes.SEARCH, "Accueil", Icons.Filled.Home),
+    HOUSE(Routes.ZONES, "Maison", Icons.Filled.Inventory2),
+    WINE(Routes.WINE, "Vins", Icons.Filled.WineBar),
+    SETTINGS(Routes.SETTINGS, "Réglages", Icons.Filled.Settings),
+    ;
+
+    companion object {
+        fun isTabRoute(route: String?): Boolean = entries.any { it.route == route }
+    }
 }

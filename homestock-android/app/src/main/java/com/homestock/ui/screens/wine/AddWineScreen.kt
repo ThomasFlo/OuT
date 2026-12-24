@@ -28,8 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,13 +36,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,8 +59,7 @@ import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.ZoneSiteDropdown
-import com.homestock.ui.components.showWithSettingsAction
-import kotlinx.coroutines.launch
+import com.homestock.ui.feedback.LocalUiMessages
 
 /**
  * Dedicated single-page form for adding a bottle to the cellar.
@@ -86,9 +81,7 @@ fun AddWineScreen(
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val knownSites by viewModel.knownSites.collectAsStateWithLifecycle()
     val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val uiMessages = LocalUiMessages.current
     var capturingPhoto by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var showCreateZone by remember { mutableStateOf(false) }
@@ -96,12 +89,7 @@ fun AddWineScreen(
         if (!granted) {
             // Reset so the "Caméra" button works again on the next tap.
             capturingPhoto = false
-            scope.launch {
-                snackbarHostState.showWithSettingsAction(
-                    context,
-                    "Autorisez la caméra pour photographier la bouteille.",
-                )
-            }
+            uiMessages.showWithSettingsAction("Autorisez la caméra pour photographier la bouteille.")
         }
     }
 
@@ -133,7 +121,6 @@ fun AddWineScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Ajouter une bouteille", modifier = Modifier.semantics { heading() }) },

@@ -18,11 +18,19 @@ class SpeechRecognizerManager(private val context: Context) {
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
+    /**
+     * Starts one recognition. Callbacks arrive on the main thread:
+     * [onPartial] with the live transcription while the user speaks,
+     * [onRms] with the voice level (roughly -2…10 dB, for a level meter),
+     * then exactly one of [onResult] (final text) or [onError] (French
+     * message).
+     */
     fun startListening(
         language: String = "fr-FR",
         onResult: (String) -> Unit,
         onError: (String) -> Unit = {},
         onPartial: (String) -> Unit = {},
+        onRms: (Float) -> Unit = {},
     ) {
         if (!isAvailable()) {
             onError("Reconnaissance vocale indisponible")
@@ -33,7 +41,9 @@ class SpeechRecognizerManager(private val context: Context) {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    onRms(rmsdB)
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
 
@@ -83,8 +93,8 @@ class SpeechRecognizerManager(private val context: Context) {
 
     private fun errorMessage(error: Int): String = when (error) {
         SpeechRecognizer.ERROR_AUDIO -> "Erreur audio"
-        SpeechRecognizer.ERROR_NO_MATCH -> "Aucune correspondance"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Délai dépassé"
+        SpeechRecognizer.ERROR_NO_MATCH -> "Je n'ai pas compris, réessayez."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Je n'ai rien entendu, réessayez."
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permission micro refusée"
         SpeechRecognizer.ERROR_NETWORK -> "Erreur réseau"
         else -> "Erreur de reconnaissance ($error)"

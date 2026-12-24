@@ -44,8 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -56,14 +54,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -84,9 +80,8 @@ import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.ZoneSiteDropdown
 import com.homestock.ui.components.rememberGalleryPicker
-import com.homestock.ui.components.showWithSettingsAction
+import com.homestock.ui.feedback.LocalUiMessages
 import com.homestock.util.formatThousands
-import kotlinx.coroutines.launch
 
 /** Longest side of the photo sent to the NAS: labels stay readable. */
 private const val SCAN_MAX_DIM = 2048
@@ -108,9 +103,7 @@ fun WineImportScreen(
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val knownSites by viewModel.knownSites.collectAsStateWithLifecycle()
     val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val uiMessages = LocalUiMessages.current
     var capturing by rememberSaveable { mutableStateOf(false) }
     var editingKey by remember { mutableStateOf<Int?>(null) }
     var showCreateZone by remember { mutableStateOf(false) }
@@ -121,12 +114,7 @@ fun WineImportScreen(
     val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
         if (!granted) {
             capturing = false
-            scope.launch {
-                snackbarHostState.showWithSettingsAction(
-                    context,
-                    "Autorisez la caméra pour photographier les bouteilles.",
-                )
-            }
+            uiMessages.showWithSettingsAction("Autorisez la caméra pour photographier les bouteilles.")
         }
     }
     // Registered before the auto-start effect below launches it.
@@ -175,7 +163,6 @@ fun WineImportScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Importer depuis une photo", modifier = Modifier.semantics { heading() }) },
