@@ -8,43 +8,189 @@ import com.homestock.data.local.ObjetEntity
 import com.homestock.data.local.ZoneEntity
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.repository.HomeStockRepository
-import com.homestock.ui.components.relativePhotoPath
+import com.homestock.domain.model.Sites
+import com.homestock.ui.feedback.UiMessages
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/** A zone of the « Maison » list with what it holds (local cache, works offline). */
+data class ZoneSummary(
+    val zone: ZoneEntity,
+    val emplacementCount: Int,
+    val objetCount: Int,
+)
+
+/**
+ * « Maison » tab: the zones and their management (create, edit, hide,
+ * reorder, delete with migration), moved here from Réglages.
+ */
 @HiltViewModel
 class ZonesViewModel @Inject constructor(
     private val repository: HomeStockRepository,
+    private val messages: UiMessages,
 ) : ViewModel() {
 
-    val zones: StateFlow<List<ZoneEntity>> = repository.observeZones()
-        .map { it.filter(ZoneEntity::actif) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Every zone (hidden ones included), in the user's order; null until Room answers. */
+    val zones: StateFlow<List<ZoneSummary>?> = combine(
+        repository.observeZones(),
+        repository.observeAllEmplacements(),
+        repository.observeObjetCountsByEmplacement(),
+    ) { zones, emplacements, counts ->
+        val byZone = emplacements.groupBy { it.zoneId }
+        zones.map { zone ->
+            val emps = byZone[zone.id].orEmpty()
+            ZoneSummary(
+                zone = zone,
+                emplacementCount = emps.size,
+                objetCount = emps.sumOf { counts[it.id] ?: 0 },
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** A zone is being created / saved: the editor dialog stays open meanwhile. */
+    private val _saving = MutableStateFlow(false)
+    val saving: StateFlow<Boolean> = _saving.asStateFlow()
+
+    /** Creates a zone ([site] null = « Chez nous »); [onDone] runs on success only. */
+    fun createZone(nom: String, icone: String, couleur: String, site: String?, onDone: () -> Unit) {
+        val clean = nom.trim()
+        if (clean.isEmpty() || _saving.value) return
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                repository.createZone(clean, icone, couleur, Sites.normalize(site))
+                messages.show("Zone « $clean » créée")
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Échec : ${errorText(e)}", long = true)
+            } finally {
+                _saving.value = false
+            }
+        }
+    }
+
+    /** Saves name, icon, colour and site in one go; [onDone] runs on success only. */
+    fun updateZone(
+        zone: ZoneEntity,
+        nom: String,
+        icone: String,
+        couleur: String,
+        site: String?,
+        onDone: () -> Unit,
+    ) {
+        if (_saving.value) return
+        val trimmed = nom.trim().ifBlank { zone.nom }
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                repository.updateZone(
+                    zone.copy(nom = trimmed, icone = icone, couleur = couleur, site = Sites.normalize(site)),
+                )
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Échec : ${errorText(e)}", long = true)
+            } finally {
+                _saving.value = false
+            }
+        }
+    }
+
+    /** « Masquer » / « Réafficher »: a hidden zone leaves the lists and pickers, its content stays. */
+    fun setActive(zone: ZoneEntity, actif: Boolean) {
+        viewModelScope.launch {
+            try {
+                repository.updateZone(zone.copy(actif = actif))
+                messages.show(if (actif) "« ${zone.nom} » réaffichée" else "« ${zone.nom} » masquée")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Échec : ${errorText(e)}", long = true)
+            }
+        }
+    }
+
+    /** Deletes an EMPTY zone (the NAS refuses otherwise). */
+    fun deleteZone(zone: ZoneEntity) {
+        viewModelScope.launch {
+            try {
+                repository.deleteZone(zone.id)
+                messages.show("Zone « ${zone.nom} » supprimée")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Suppression refusée : ${errorText(e)}", long = true)
+            }
+        }
+    }
+
+    /**
+     * Moves the source zone's emplacements (and so their objets) onto
+     * [targetZoneId], then deletes the source, in one server transaction.
+     */
+    fun migrateAndDeleteZone(source: ZoneEntity, targetZoneId: Long) {
+        viewModelScope.launch {
+            try {
+                repository.migrateZone(source.id, targetZoneId, deleteSource = true)
+                messages.show("Zone supprimée, contenu transféré")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Migration échouée : ${errorText(e)}", long = true)
+            }
+        }
+    }
+
+    /** Count of emplacements still attached to [zoneId] in the local cache. */
+    suspend fun emplacementsCount(zoneId: Long): Int = repository.countEmplacements(zoneId)
+
+    fun reorderZones(orderedIds: List<Long>) {
+        viewModelScope.launch {
+            try {
+                repository.reorderZones(orderedIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Réorganisation échouée : ${errorText(e)}", long = true)
+            }
+        }
+    }
+
+    /** Shows [text] in the app snackbar (e.g. why an action needs the NAS). */
+    fun notify(text: String) {
+        messages.show(text)
+    }
+
+    private fun errorText(e: Throwable): String =
+        apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"
 }
 
-/** In-progress emplacement being created (id == null) or edited. */
-data class EmplacementDraft(
-    val id: Long? = null,
-    val nom: String = "",
-    val description: String = "",
-    val photoUrl: String? = null,
-    val uploading: Boolean = false,
-)
-
+/** One zone: its emplacements (each listed once) and the objets they hold. */
 @HiltViewModel
 class ZoneDetailViewModel @Inject constructor(
     private val repository: HomeStockRepository,
+    messages: UiMessages,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     val zoneId: Long = savedStateHandle.get<String>("zoneId")?.toLongOrNull() ?: -1L
+
+    /** Live: a rename (here or on the other phone) shows at once. */
+    val zone: StateFlow<ZoneEntity?> = repository.observeZones()
+        .map { zones -> zones.firstOrNull { it.id == zoneId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val objets: StateFlow<List<ObjetEntity>> = repository.observeObjetsByZone(zoneId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -52,121 +198,8 @@ class ZoneDetailViewModel @Inject constructor(
     val emplacements: StateFlow<List<EmplacementEntity>> = repository.observeEmplacements(zoneId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _zoneNom = MutableStateFlow("Zone")
-    val zoneNom: StateFlow<String> = _zoneNom
-
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
-
-    // Draft for the create/edit emplacement dialog. Hoisted into the VM so
-    // the in-progress name / description / photo survive the full-screen
-    // camera round-trip (which tears down the dialog composable).
-    private val _draft = MutableStateFlow<EmplacementDraft?>(null)
-    val draft: StateFlow<EmplacementDraft?> = _draft.asStateFlow()
-
-    init {
-        viewModelScope.launch { repository.getZone(zoneId)?.let { _zoneNom.value = it.nom } }
-    }
+    /** Create / edit / delete of this zone's emplacements. */
+    val editor = EmplacementEditor(repository, messages, viewModelScope)
 
     fun photoUrl(relative: String?): String? = repository.absolutePhotoUrl(relative)
-
-    fun clearMessage() { _message.value = null }
-
-    // ----- Emplacement create / edit draft -----
-
-    fun startCreateEmplacement() { _draft.value = EmplacementDraft() }
-
-    fun startEditEmplacement(emp: EmplacementEntity) {
-        _draft.value = EmplacementDraft(
-            id = emp.id,
-            nom = emp.nomEmplacement,
-            description = emp.description.orEmpty(),
-            photoUrl = emp.photoUrl,
-        )
-    }
-
-    fun cancelDraft() { _draft.value = null }
-
-    fun updateDraft(transform: (EmplacementDraft) -> EmplacementDraft) {
-        _draft.value = _draft.value?.let(transform)
-    }
-
-    fun uploadDraftPhoto(bytes: ByteArray) {
-        val current = _draft.value ?: return
-        _draft.value = current.copy(uploading = true)
-        viewModelScope.launch {
-            val url = repository.uploadPhoto(bytes)
-            if (url == null) {
-                // Keep the previous photo — a failed upload must not erase it.
-                _draft.value = _draft.value?.copy(uploading = false)
-                _message.value = "L'envoi de la photo a échoué (NAS injoignable ?). " +
-                    "La photo précédente est conservée."
-                return@launch
-            }
-            // Persist the relative path (strip the base URL) for portability,
-            // matching how object photos are stored.
-            _draft.value = _draft.value?.copy(photoUrl = relativePhotoPath(url), uploading = false)
-        }
-    }
-
-    fun removeDraftPhoto() { updateDraft { it.copy(photoUrl = null) } }
-
-    fun saveDraft() {
-        val d = _draft.value ?: return
-        val nom = d.nom.trim()
-        if (nom.isBlank()) { _message.value = "Le nom est requis"; return }
-        viewModelScope.launch {
-            val result = if (d.id == null) {
-                runCatching {
-                    repository.createEmplacement(
-                        zoneId = zoneId,
-                        nom = nom,
-                        description = d.description.ifBlank { null },
-                        photoUrl = d.photoUrl,
-                    )
-                    "Emplacement créé"
-                }
-            } else {
-                runCatching {
-                    repository.updateEmplacement(
-                        EmplacementEntity(
-                            id = d.id,
-                            zoneId = zoneId,
-                            nomEmplacement = nom,
-                            description = d.description.ifBlank { null },
-                            photoUrl = d.photoUrl,
-                        ),
-                    )
-                    "Emplacement mis à jour"
-                }
-            }
-            result.onSuccess { _message.value = it; _draft.value = null }
-                .onFailure { _message.value = "Échec : ${errorText(it)}" }
-        }
-    }
-
-    // ----- Emplacement deletion -----
-
-    fun deleteEmplacement(emp: EmplacementEntity) {
-        viewModelScope.launch {
-            runCatching { repository.deleteEmplacement(emp.id) }
-                .onSuccess { _message.value = "Emplacement supprimé" }
-                .onFailure { _message.value = "Suppression refusée : ${errorText(it)}" }
-        }
-    }
-
-    fun migrateAndDeleteEmplacement(source: EmplacementEntity, targetEmpId: Long) {
-        viewModelScope.launch {
-            runCatching {
-                repository.migrateEmplacement(source.id, targetEmpId, deleteSource = true)
-            }.onSuccess { _message.value = "Emplacement supprimé, contenu transféré" }
-                .onFailure { _message.value = "Migration échouée : ${errorText(it)}" }
-        }
-    }
-
-    private fun errorText(e: Throwable): String =
-        apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"
-
-    /** Local count of objets attached to [empId], for dialog wording. */
-    suspend fun objetsCount(empId: Long): Int = repository.countObjetsForEmplacement(empId)
 }

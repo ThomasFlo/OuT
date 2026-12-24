@@ -822,9 +822,10 @@ private fun DrinkingWindowCard(apogeeMin: Int?, apogeeMax: Int?, keepMax: Int?) 
 }
 
 /**
- * « Conseils du sommelier »: the analysis (Standard button + « Plus
- * précis… » tiers with their credits), its live status and text, then the
- * summary and the pairings.
+ * « Conseils du sommelier »: the analysis (the standard tier on the main
+ * button, its cost in plain words under it; « Analyse approfondie… » for
+ * the Pro / Extra / Local tiers, model names only in their subtitles), its
+ * live status and text, then the summary and the pairings.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -839,8 +840,8 @@ private fun SommelierCard(
     /** The analysis runs on the NAS: greyed out (with the reason) while offline. */
     connected: Boolean = true,
 ) {
-    // "Analyser" runs the standard tier; the other tiers (pro, extra, then
-    // the discouraged local one) live in the "Plus précis…" menu.
+    // The main button runs the standard tier; the other tiers (pro, extra,
+    // then the discouraged local one) live in the « Analyse approfondie… » menu.
     val standardTier = enrichTiers.firstOrNull { it.tier == WINE_TIER_STANDARD }
     val otherTiers = enrichTiers
         .filter { it.tier != WINE_TIER_STANDARD }
@@ -948,7 +949,7 @@ private fun SommelierCard(
                             TextButton(
                                 onClick = { tierMenuOpen = true },
                                 enabled = connected && !enriching,
-                            ) { Text("Plus précis…") }
+                            ) { Text("Analyse approfondie…") }
                             DropdownMenu(
                                 expanded = tierMenuOpen,
                                 onDismissRequest = { tierMenuOpen = false },
@@ -1133,52 +1134,76 @@ private fun SiblingCard(objet: ObjetEntity, photoUrl: String?, onClick: () -> Un
     }
 }
 
+/** Server tier ids of the « Analyse approfondie… » menu (besides local). */
+private const val WINE_TIER_PRO = "pro"
+private const val WINE_TIER_EXTRA = "extra"
+
 /**
- * "Standard · Perplexity Sonar · ≈ 1 800 crédits"; the tier's note instead
- * when it cannot run (e.g. missing 1min.ai key on the NAS).
+ * Under the main button: what one analysis costs, in plain words
+ * (« ≈ 1 800 crédits »), never the model; the tier's note instead when it
+ * cannot run (e.g. missing 1min.ai key on the NAS).
  */
 private fun tierCaption(tier: WineEnrichTierDto): String {
     if (tier.available == false) {
-        return tier.note?.takeIf { it.isNotBlank() } ?: "${tier.label ?: "Analyse"} : indisponible"
+        return tier.note?.takeIf { it.isNotBlank() } ?: "Indisponible pour le moment"
     }
-    val label = tier.label?.takeIf { it.isNotBlank() } ?: tier.tier.orEmpty()
     val credits = tier.estimatedCredits
-    return if (credits != null && credits > 0) {
-        "$label · ≈ ${formatThousands(credits)} crédits"
-    } else {
-        label
+    return if (credits != null && credits > 0) "≈ ${formatThousands(credits)} crédits" else ""
+}
+
+/** A tier as the user sees it: what it does, not which model runs it. */
+private fun tierTitle(tier: WineEnrichTierDto): String = when (tier.tier) {
+    WINE_TIER_STANDARD -> "Conseils du sommelier"
+    WINE_TIER_PRO -> "Pro : plus précise"
+    WINE_TIER_EXTRA -> "Extra : la plus poussée"
+    WINE_TIER_LOCAL -> "Locale, sur le NAS (déconseillée)"
+    else -> tier.label?.substringBefore(" · ")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: tier.tier.orEmpty()
+}
+
+/**
+ * The model behind a tier, for the curious ("Perplexity Sonar Pro + web"):
+ * the part of the NAS's label after "Standard · ", else the model id.
+ */
+private fun tierModel(tier: WineEnrichTierDto): String? {
+    val fromLabel = tier.label?.substringAfter(" · ", missingDelimiterValue = "")?.trim()
+    return when {
+        // "Local · gratuit (déconseillé)": no model in that label.
+        tier.tier == WINE_TIER_LOCAL -> tier.model?.trim()?.takeIf { it.isNotEmpty() }
+        !fromLabel.isNullOrEmpty() -> fromLabel
+        else -> tier.model?.trim()?.takeIf { it.isNotEmpty() }
     }
 }
 
 /**
- * One entry of the "Plus précis…" menu: label, then the estimated credits
- * (or the tier's note). The local tier is greyed and flagged "(déconseillé)".
+ * One entry of the « Analyse approfondie… » menu: what it is, then its cost
+ * in plain words with the model name (small, for the curious), or why it
+ * cannot run. The local tier is greyed and flagged « déconseillée ».
  */
 @Composable
 private fun TierMenuText(tier: WineEnrichTierDto) {
     val discouraged = tier.tier == WINE_TIER_LOCAL
     val available = tier.available != false
-    val baseLabel = tier.label?.takeIf { it.isNotBlank() } ?: tier.tier.orEmpty()
-    val label = if (discouraged && !baseLabel.contains("déconseillé")) {
-        "$baseLabel (déconseillé)"
-    } else {
-        baseLabel
-    }
     val credits = tier.estimatedCredits
-    val subtitle = when {
-        !available || discouraged -> tier.note?.takeIf { it.isNotBlank() }
-            ?: if (available) null else "Indisponible pour le moment"
+    val cost = when {
+        discouraged -> "Gratuit, mais lent et peu fiable"
         credits != null && credits > 0 -> "≈ ${formatThousands(credits)} crédits"
         else -> null
     }
+    val status = when {
+        !available && discouraged -> "Indisponible pour le moment"
+        !available -> tier.note?.takeIf { it.isNotBlank() } ?: "Indisponible pour le moment"
+        else -> cost
+    }
+    val subtitle = listOfNotNull(status, tierModel(tier)).joinToString(" · ").ifEmpty { null }
     // Explicit grey only for the discouraged tier: the other entries keep the
     // menu's own colours (which already dim a disabled entry).
     val grey = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     Column(Modifier.padding(vertical = 4.dp)) {
         if (discouraged) {
-            Text(label, color = grey)
+            Text(tierTitle(tier), color = grey)
         } else {
-            Text(label)
+            Text(tierTitle(tier))
         }
         subtitle?.let {
             if (discouraged) {

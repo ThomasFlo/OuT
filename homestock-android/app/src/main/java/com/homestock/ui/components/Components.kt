@@ -380,6 +380,12 @@ fun ObjetResultCard(
     showScore: Boolean = false,
     /** Site of the zone when it isn't home ("Chez mes parents"); shown as a badge. */
     zoneSite: String? = null,
+    /**
+     * False inside a zone / emplacement screen: the place is already the
+     * screen's (or the group's) title, so the « Zone › Emplacement » line
+     * and the site badge are not repeated on every card.
+     */
+    showLocation: Boolean = true,
     onClick: () -> Unit,
 ) {
     val thumbnail = emplacementPhotoUrl?.takeIf { it.isNotBlank() } ?: photoUrl
@@ -417,7 +423,7 @@ fun ObjetResultCard(
                     }
                 }
                 // Where it is: the answer to "où est… ?".
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showLocation) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Filled.Place,
                         contentDescription = null,
@@ -443,7 +449,7 @@ fun ObjetResultCard(
                     )
                 }
                 // Another house: "Chez mes parents".
-                if (!Sites.isHome(zoneSite)) {
+                if (showLocation && !Sites.isHome(zoneSite)) {
                     SiteBadge(zoneSite, Modifier.padding(top = 2.dp))
                 }
                 Text(

@@ -177,6 +177,10 @@ class HomeStockRepository @Inject constructor(
     fun observeObjetsByEmplacement(emplacementId: Long): Flow<List<ObjetEntity>> =
         objetDao.observeByEmplacement(emplacementId).withoutHidden()
 
+    /** emplacementId → number of objets stored there (local cache, works offline). */
+    fun observeObjetCountsByEmplacement(): Flow<Map<Long, Int>> =
+        objetDao.observeCountsByEmplacement().map { rows -> rows.associate { it.emplacementId to it.nb } }
+
     /**
      * The given objets in the order of [localIds] (« Consultés récemment »);
      * ids that no longer exist are skipped.
@@ -812,6 +816,10 @@ class HomeStockRepository @Inject constructor(
     /** Wines we should drink soon, per the server's ranking. */
     suspend fun winesPriority(): List<WinePriorityDto> =
         runCatching { api.winesPriority() }.getOrDefault(emptyList())
+
+    /** Same as [winesPriority], but null when the NAS could not answer (offline…). */
+    suspend fun winesPriorityOrNull(): List<WinePriorityDto>? =
+        runCatching { api.winesPriority() }.getOrNull()
 
     /**
      * Sends a photo of a shelf to the NAS, which reads the bottles with

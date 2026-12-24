@@ -4,13 +4,11 @@ import com.homestock.data.remote.apiErrorMessage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
-import com.homestock.data.local.ZoneEntity
 import com.homestock.data.remote.NasAddress
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.data.repository.AppSettings
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.data.repository.SettingsRepository
-import com.homestock.domain.model.Sites
 import com.homestock.domain.model.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,9 +36,6 @@ class SettingsViewModel @Inject constructor(
 
     val settings: StateFlow<AppSettings?> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val zones: StateFlow<List<ZoneEntity>> = repository.observeZones()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val categories: StateFlow<List<CategoryDto>> = repository.categoriesDetailed
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -115,75 +110,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setDebugMode(enabled) }
     }
 
-    /** Creates a zone; [site] null = home ("Chez nous"). */
-    fun addZone(nom: String, site: String? = null) {
-        viewModelScope.launch {
-            runCatching { repository.createZone(nom.trim(), "home", "#4A90D9", Sites.normalize(site)) }
-                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
-
-    fun renameZone(zone: ZoneEntity, newNom: String) {
-        viewModelScope.launch {
-            runCatching { repository.updateZone(zone.copy(nom = newNom)) }
-                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
-
-    /** Update a zone's name, icon, colour and site in one shot (from the edit dialog). */
-    fun updateZoneDetails(
-        zone: ZoneEntity,
-        nom: String,
-        icone: String,
-        couleur: String,
-        site: String? = zone.site,
-    ) {
-        val trimmed = nom.trim().ifBlank { zone.nom }
-        viewModelScope.launch {
-            runCatching {
-                repository.updateZone(
-                    zone.copy(nom = trimmed, icone = icone, couleur = couleur, site = Sites.normalize(site)),
-                )
-            }.onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
-
-    fun toggleZone(zone: ZoneEntity) {
-        viewModelScope.launch {
-            runCatching { repository.updateZone(zone.copy(actif = !zone.actif)) }
-                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
-
-    fun deleteZone(zone: ZoneEntity) {
-        viewModelScope.launch {
-            runCatching { repository.deleteZone(zone.id) }
-                .onSuccess { _message.value = "Zone supprimée" }
-                .onFailure { _message.value = "Suppression refusée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
-
-    /** Count of emplacements still attached to [zoneId] in the local cache. */
-    suspend fun emplacementsCount(zoneId: Long): Int = repository.countEmplacements(zoneId)
-
-    /**
-     * Moves the source zone's emplacements onto [targetZoneId] then deletes
-     * the source in one server-side transaction.
-     */
-    fun migrateAndDeleteZone(source: ZoneEntity, targetZoneId: Long) {
-        viewModelScope.launch {
-            runCatching { repository.migrateZone(source.id, targetZoneId, deleteSource = true) }
-                .onSuccess { _message.value = "Zone supprimée, contenu transféré" }
-                .onFailure { _message.value = "Migration échouée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
-
-    fun reorderZones(orderedIds: List<Long>) {
-        viewModelScope.launch {
-            runCatching { repository.reorderZones(orderedIds) }
-                .onFailure { _message.value = "Réordonnancement échoué : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
-        }
-    }
+    // Zones are managed in the « Maison » tab (ZonesViewModel).
 
     // ----- Category management -----
 

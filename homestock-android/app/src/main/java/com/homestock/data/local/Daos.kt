@@ -7,6 +7,12 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+/** One row of [ObjetDao.observeCountsByEmplacement] (a query result, not a table). */
+data class EmplacementObjetCount(
+    val emplacementId: Long,
+    val nb: Int,
+)
+
 @Dao
 interface ZoneDao {
     @Query("SELECT * FROM zones ORDER BY ordre, id")
@@ -117,6 +123,13 @@ interface ObjetDao {
 
     @Query("SELECT COUNT(*) FROM objets WHERE emplacementId = :emplacementId AND pendingDelete = 0")
     suspend fun countByEmplacement(emplacementId: Long): Int
+
+    /** How many objets each emplacement holds (« Maison » counts, works offline). */
+    @Query(
+        "SELECT emplacementId, COUNT(*) AS nb FROM objets WHERE pendingDelete = 0 " +
+            "GROUP BY emplacementId"
+    )
+    fun observeCountsByEmplacement(): Flow<List<EmplacementObjetCount>>
 
     @Query("SELECT * FROM objets WHERE pendingSync = 1 OR pendingDelete = 1")
     suspend fun getPending(): List<ObjetEntity>

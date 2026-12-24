@@ -64,6 +64,7 @@ import com.homestock.ui.screens.setup.SetupScreen
 import com.homestock.ui.screens.wine.AddWineScreen
 import com.homestock.ui.screens.wine.WineImportScreen
 import com.homestock.ui.screens.wine.WineScreen
+import com.homestock.ui.screens.zones.EmplacementScreen
 import com.homestock.ui.screens.zones.ZoneDetailScreen
 import com.homestock.ui.screens.zones.ZonesScreen
 import com.homestock.update.UpdateViewModel
@@ -132,8 +133,10 @@ private fun NavController.navigateToTab(route: String) {
  */
 private fun snackbarClearance(route: String?): Dp = when (route) {
     Routes.SEARCH -> 88.dp // « Où est… ? »
-    Routes.WINE -> 148.dp // « Importer depuis une photo » + « Ajouter une bouteille »
+    Routes.ZONES -> 72.dp // « Nouvelle zone »
+    Routes.WINE -> 72.dp // « Ajouter »
     Routes.ZONE_DETAIL -> 72.dp // « Ajouter ici »
+    Routes.EMPLACEMENT_DETAIL -> 72.dp // « Ajouter ici »
     Routes.ADD_PATTERN -> 144.dp // « Enregistrer » + « Enregistrer et ajouter un autre »
     Routes.OBJET_EDIT -> 96.dp // « Enregistrer »
     Routes.ADD_WINE -> 72.dp // « Enregistrer la bouteille »
@@ -309,6 +312,7 @@ private fun MainScaffold(
                     composable(Routes.SETTINGS) {
                         SettingsScreen(
                             updateViewModel = updateViewModel,
+                            onManageZones = { navController.navigateToTab(Routes.ZONES) },
                             onReplayOnboarding = {
                                 navController.navigate(Routes.ONBOARDING) { launchSingleTop = true }
                             },
@@ -345,6 +349,19 @@ private fun MainScaffold(
                     }
                     composable(Routes.ZONE_DETAIL) { entry ->
                         ZoneDetailScreen(
+                            onBack = { navController.popIfCurrent(entry) },
+                            onObjet = openObjet,
+                            onEmplacement = { navController.navigate(Routes.emplacementDetail(it)) },
+                            onAddHere = { zoneId, emplacementId ->
+                                navController.navigate(
+                                    Routes.addPrefill(zoneId = zoneId, emplacementId = emplacementId),
+                                )
+                            },
+                            connected = connected,
+                        )
+                    }
+                    composable(Routes.EMPLACEMENT_DETAIL) { entry ->
+                        EmplacementScreen(
                             onBack = { navController.popIfCurrent(entry) },
                             onObjet = openObjet,
                             onAddHere = { zoneId, emplacementId ->

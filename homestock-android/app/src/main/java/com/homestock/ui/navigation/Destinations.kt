@@ -47,6 +47,9 @@ object Routes {
     const val ADD_PATTERN = "$ADD?nom={nom}&zoneId={zoneId}&emp={emp}&qty={qty}&empId={empId}"
 
     const val ZONE_DETAIL = "zone/{zoneId}"
+
+    /** One emplacement: its photo, where it is, its objets, « Ajouter ici ». */
+    const val EMPLACEMENT_DETAIL = "emplacement/{emplacementId}"
     const val CATEGORY_DETAIL = "category/{categorie}"
     const val OBJET_DETAIL = "objet/{localId}"
     const val OBJET_EDIT = "objet/{localId}/edit"
@@ -81,6 +84,7 @@ object Routes {
     fun wineImport(source: String) = "$WINE_IMPORT?source=${encodeArg(source)}"
 
     fun zoneDetail(zoneId: Long) = "zone/$zoneId"
+    fun emplacementDetail(emplacementId: Long) = "emplacement/$emplacementId"
     fun categoryDetail(cat: String) = "category/${encodeArg(cat)}"
     fun objetDetail(localId: Long) = "objet/$localId"
     fun editObjet(localId: Long) = "objet/$localId/edit"

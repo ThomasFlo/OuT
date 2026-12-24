@@ -310,11 +310,11 @@ class ObjetDetailViewModel @Inject constructor(
         }
     }
 
-    /** "Analyse terminée · Perplexity Sonar · 1 728 crédits". */
+    /** "Analyse terminée · 1 728 crédits · Perplexity Sonar" (cost first, model last). */
     private fun doneLine(event: WineEnrichEvent.Done): String = buildString {
         append("Analyse terminée")
-        event.modelLabel?.let { append(" · ").append(it) }
         event.credits?.let { append(" · ").append(formatThousands(it)).append(" crédits") }
+        event.modelLabel?.let { append(" · ").append(it) }
     }
 
     fun clearEnrichmentError() {
