@@ -85,7 +85,7 @@ object Routes {
 
     fun zoneDetail(zoneId: Long) = "zone/$zoneId"
     fun emplacementDetail(emplacementId: Long) = "emplacement/$emplacementId"
-    fun categoryDetail(cat: String) = "category/${encodeArg(cat)}"
+    fun categoryDetail(cat: String) = "category/${encodeArg(cat.ifBlank { "Autre" })}"
     fun objetDetail(localId: Long) = "objet/$localId"
     fun editObjet(localId: Long) = "objet/$localId/edit"
 }

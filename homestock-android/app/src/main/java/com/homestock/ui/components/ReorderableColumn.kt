@@ -86,75 +86,79 @@ fun <T : Any> ReorderableColumn(
     Column(modifier) {
         localItems.forEachIndexed { index, item ->
             val itemKey = key(item)
-            val isDragged = draggedKey == itemKey
-            val a11yActions = buildList {
-                if (index > 0) {
-                    add(CustomAccessibilityAction("Monter") { moveBy(itemKey, -1) })
-                }
-                if (index < localItems.lastIndex) {
-                    add(CustomAccessibilityAction("Descendre") { moveBy(itemKey, 1) })
-                }
-            }
-            Box(
-                Modifier
-                    .onSizeChanged { itemHeights[itemKey] = it.height }
-                    .offset { IntOffset(0, if (isDragged) dragOffset.roundToInt() else 0) }
-                    .zIndex(if (isDragged) 1f else 0f),
-            ) {
-                // The actions sit on the handle: inside a clickable row they
-                // merge into the row TalkBack focuses.
-                val handleModifier = Modifier
-                    .semantics { customActions = a11yActions }
-                    .pointerInput(itemKey) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                draggedKey = itemKey
-                                dragOffset = 0f
-                            },
-                            onDragEnd = {
-                                draggedKey = null
-                                dragOffset = 0f
-                                currentOnReorder(localItems)
-                            },
-                            onDragCancel = {
-                                draggedKey = null
-                                dragOffset = 0f
-                                currentOnReorder(localItems)
-                            },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                dragOffset += drag.y
-                                val currentIdx = localItems.indexOfFirst { key(it) == itemKey }
-                                if (currentIdx < 0) return@detectDragGesturesAfterLongPress
-
-                                // Swap downward — threshold is half the next item's height,
-                                // and we subtract that height from the offset so the dragged
-                                // item visually stays put across the swap.
-                                if (dragOffset > 0 && currentIdx + 1 < localItems.size) {
-                                    val nextKey = key(localItems[currentIdx + 1])
-                                    val nextHeight = itemHeights[nextKey] ?: 0
-                                    if (nextHeight > 0 && dragOffset > nextHeight / 2f) {
-                                        val swapped = localItems.toMutableList()
-                                        swapped.add(currentIdx + 1, swapped.removeAt(currentIdx))
-                                        localItems = swapped
-                                        dragOffset -= nextHeight
-                                    }
-                                }
-                                // Swap upward — symmetric.
-                                if (dragOffset < 0 && currentIdx > 0) {
-                                    val prevKey = key(localItems[currentIdx - 1])
-                                    val prevHeight = itemHeights[prevKey] ?: 0
-                                    if (prevHeight > 0 && -dragOffset > prevHeight / 2f) {
-                                        val swapped = localItems.toMutableList()
-                                        swapped.add(currentIdx - 1, swapped.removeAt(currentIdx))
-                                        localItems = swapped
-                                        dragOffset += prevHeight
-                                    }
-                                }
-                            },
-                        )
+            // Keyed so the row (and its drag gesture) follows the item when it
+            // moves; otherwise a swap restarts pointerInput and ends the drag.
+            androidx.compose.runtime.key(itemKey) {
+                val isDragged = draggedKey == itemKey
+                val a11yActions = buildList {
+                    if (index > 0) {
+                        add(CustomAccessibilityAction("Monter") { moveBy(itemKey, -1) })
                     }
-                rowContent(item, handleModifier)
+                    if (index < localItems.lastIndex) {
+                        add(CustomAccessibilityAction("Descendre") { moveBy(itemKey, 1) })
+                    }
+                }
+                Box(
+                    Modifier
+                        .onSizeChanged { itemHeights[itemKey] = it.height }
+                        .offset { IntOffset(0, if (isDragged) dragOffset.roundToInt() else 0) }
+                        .zIndex(if (isDragged) 1f else 0f),
+                ) {
+                    // The actions sit on the handle: inside a clickable row they
+                    // merge into the row TalkBack focuses.
+                    val handleModifier = Modifier
+                        .semantics { customActions = a11yActions }
+                        .pointerInput(itemKey) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggedKey = itemKey
+                                    dragOffset = 0f
+                                },
+                                onDragEnd = {
+                                    draggedKey = null
+                                    dragOffset = 0f
+                                    currentOnReorder(localItems)
+                                },
+                                onDragCancel = {
+                                    draggedKey = null
+                                    dragOffset = 0f
+                                    currentOnReorder(localItems)
+                                },
+                                onDrag = { change, drag ->
+                                    change.consume()
+                                    dragOffset += drag.y
+                                    val currentIdx = localItems.indexOfFirst { key(it) == itemKey }
+                                    if (currentIdx < 0) return@detectDragGesturesAfterLongPress
+
+                                    // Swap downward — threshold is half the next item's height,
+                                    // and we subtract that height from the offset so the dragged
+                                    // item visually stays put across the swap.
+                                    if (dragOffset > 0 && currentIdx + 1 < localItems.size) {
+                                        val nextKey = key(localItems[currentIdx + 1])
+                                        val nextHeight = itemHeights[nextKey] ?: 0
+                                        if (nextHeight > 0 && dragOffset > nextHeight / 2f) {
+                                            val swapped = localItems.toMutableList()
+                                            swapped.add(currentIdx + 1, swapped.removeAt(currentIdx))
+                                            localItems = swapped
+                                            dragOffset -= nextHeight
+                                        }
+                                    }
+                                    // Swap upward — symmetric.
+                                    if (dragOffset < 0 && currentIdx > 0) {
+                                        val prevKey = key(localItems[currentIdx - 1])
+                                        val prevHeight = itemHeights[prevKey] ?: 0
+                                        if (prevHeight > 0 && -dragOffset > prevHeight / 2f) {
+                                            val swapped = localItems.toMutableList()
+                                            swapped.add(currentIdx - 1, swapped.removeAt(currentIdx))
+                                            localItems = swapped
+                                            dragOffset += prevHeight
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    rowContent(item, handleModifier)
+                }
             }
         }
     }
