@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,15 +22,12 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,26 +36,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.domain.model.Sites
 import com.homestock.domain.model.WineTypes
-import com.homestock.ui.components.CameraCapture
+import com.homestock.ui.components.AppTopBar
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.CreateZoneDialog
 import com.homestock.ui.components.EmplacementField
 import com.homestock.ui.components.EmplacementPickerSheet
-import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
+import com.homestock.ui.components.PhotoCamera
+import com.homestock.ui.components.PhotoSourceButtons
 import com.homestock.ui.components.PhotoThumbnail
-import com.homestock.ui.feedback.LocalUiMessages
+import com.homestock.ui.components.rememberPhotoPicker
 
 /**
  * Dedicated single-page form for adding a bottle to the cellar.
@@ -71,8 +63,7 @@ import com.homestock.ui.feedback.LocalUiMessages
  * screen exposes only what makes sense for a bottle: name/appellation,
  * domaine, millésime, type, count, location, photo.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class,
-    ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddWineScreen(
     onDone: () -> Unit,
@@ -81,8 +72,6 @@ fun AddWineScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val place by viewModel.place.collectAsStateWithLifecycle()
     val knownSites by viewModel.knownSites.collectAsStateWithLifecycle()
-    val uiMessages = LocalUiMessages.current
-    var capturingPhoto by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var showCreateZone by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
@@ -90,18 +79,15 @@ fun AddWineScreen(
     var saveTried by remember { mutableStateOf(false) }
     // Zone to unfold when the picker reopens after « Nouvelle zone ».
     var pickerZoneId by remember { mutableStateOf<Long?>(null) }
-    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
-        if (!granted) {
-            // Reset so the "Caméra" button works again on the next tap.
-            capturingPhoto = false
-            uiMessages.showWithSettingsAction("Autorisez la caméra pour photographier la bouteille.")
-        }
-    }
+    val photo = rememberPhotoPicker(
+        onPhoto = viewModel::uploadPhoto,
+        cameraDeniedMessage = "Autorisez la caméra pour photographier la bouteille.",
+    )
 
     // Back: close the camera first, then ask before dropping typed input.
     fun requestBack() {
         when {
-            capturingPhoto -> capturingPhoto = false
+            photo.cameraRequested -> photo.closeCamera()
             viewModel.hasUnsavedChanges() -> showDiscardConfirm = true
             else -> onDone()
         }
@@ -109,32 +95,14 @@ fun AddWineScreen(
 
     BackHandler { requestBack() }
 
-    LaunchedEffect(capturingPhoto) {
-        if (capturingPhoto && !cameraPermission.status.isGranted) {
-            cameraPermission.launchPermissionRequest()
-        }
-    }
-    if (capturingPhoto && cameraPermission.status.isGranted) {
-        CameraCapture(
-            onCaptured = { bytes ->
-                viewModel.uploadPhoto(bytes)
-                capturingPhoto = false
-            },
-            onClose = { capturingPhoto = false },
-        )
+    if (photo.cameraVisible) {
+        PhotoCamera(photo)
         return
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Ajouter une bouteille", modifier = Modifier.semantics { heading() }) },
-                navigationIcon = {
-                    IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
-                },
-            )
+            AppTopBar(title = "Ajouter une bouteille", onBack = { requestBack() })
         },
         bottomBar = {
             Row(
@@ -209,7 +177,11 @@ fun AddWineScreen(
                 )
             }
 
-            Text("Type", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Type",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WineTypes.ALL.forEach { type ->
                     FilterChip(
@@ -250,37 +222,38 @@ fun AddWineScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("Photo", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Photo",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             // Photos are stored on the NAS: greyed out offline.
             val photoOnline = LocalSyncStatus.current.connected
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.uploading) {
-                    Text("Envoi…", modifier = Modifier.padding(end = 8.dp))
-                } else {
-                    PhotoThumbnail(viewModel.photoUrl(state.photoUrl), size = 64)
+                    Text("Envoi de la photo…", modifier = Modifier.padding(end = 12.dp))
+                } else if (!state.photoUrl.isNullOrBlank()) {
+                    PhotoThumbnail(
+                        viewModel.photoUrl(state.photoUrl),
+                        size = 64,
+                        contentDescription = "Photo de la bouteille, toucher pour agrandir",
+                    )
+                    Spacer(Modifier.width(12.dp))
                 }
-                Spacer(Modifier.width(12.dp))
-                TextButton(
-                    onClick = { capturingPhoto = true },
-                    enabled = photoOnline && !state.uploading,
-                ) { Text("Caméra") }
-                Spacer(Modifier.width(4.dp))
-                GalleryPickerButton(
-                    onBytes = viewModel::uploadPhoto,
-                    enabled = photoOnline && !state.uploading,
-                )
-                if (!state.photoUrl.isNullOrBlank()) {
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(
-                        onClick = { viewModel.clearPhoto() },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) { Text("Retirer") }
+                Column {
+                    PhotoSourceButtons(photo, enabled = photoOnline && !state.uploading)
+                    if (!state.photoUrl.isNullOrBlank() && !state.uploading) {
+                        TextButton(
+                            onClick = { viewModel.clearPhoto() },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) { Text("Retirer la photo") }
+                    }
                 }
             }
             if (!photoOnline) {
-                NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
+                NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
             }
 
             Spacer(Modifier.padding(8.dp))
@@ -293,7 +266,7 @@ fun AddWineScreen(
             onPick = viewModel::selectPlace,
             selectedEmplacementId = state.emplacementId,
             initialZoneId = pickerZoneId ?: state.zoneId,
-            title = "Où ranger la bouteille ?",
+            title = "Où ranger la bouteille ?",
             onCreateZone = { showCreateZone = true },
         )
     }
@@ -322,7 +295,7 @@ fun AddWineScreen(
 
     if (showDiscardConfirm) {
         ConfirmDialog(
-            title = "Abandonner la saisie ?",
+            title = "Abandonner la saisie ?",
             message = "Les informations de cette bouteille seront perdues.",
             confirmLabel = "Abandonner",
             dismissLabel = "Continuer",

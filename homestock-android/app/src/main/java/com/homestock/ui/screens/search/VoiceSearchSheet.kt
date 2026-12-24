@@ -55,9 +55,9 @@ import kotlinx.coroutines.launch
 
 /** Shown while nothing has been said yet. */
 private val EXAMPLE_PHRASES = listOf(
-    "« Où est le tournevis ? »",
-    "« Je cherche les piles »",
-    "« Le passeport »",
+    "« Où est le tournevis ? »",
+    "« Je cherche les piles »",
+    "« Le passeport »",
 )
 
 private enum class VoicePhase { IDLE, LISTENING, DONE }
@@ -154,7 +154,7 @@ fun VoiceSearchSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Où est… ?",
+                "Où est… ?",
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.semantics { heading() },
             )
@@ -201,7 +201,7 @@ fun VoiceSearchSheet(
                 } else if (phase != VoicePhase.DONE) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            "Par exemple :",
+                            "Par exemple :",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

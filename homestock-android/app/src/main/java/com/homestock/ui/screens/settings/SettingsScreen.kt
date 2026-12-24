@@ -33,6 +33,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +41,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +66,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -72,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.remote.dto.CategoryDto
 import com.homestock.domain.model.ThemeMode
+import com.homestock.ui.components.AppTopBar
 import com.homestock.ui.components.ExpandableSectionHeader
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
@@ -141,7 +145,7 @@ fun SettingsScreen(
             // honest and point to the system settings.
             viewModel.setNotificationsEnabled(false)
             uiMessages.showWithSettingsAction(
-                "Notifications refusées : autorisez-les dans les paramètres Android.",
+                "Notifications refusées : autorisez-les dans les paramètres Android.",
             )
         }
     }
@@ -181,7 +185,7 @@ fun SettingsScreen(
                 throw e
             } catch (e: Exception) {
                 uiMessages.show(
-                    "Échec de l'export : ${apiErrorMessage(e) ?: "erreur inconnue"}",
+                    "Échec de l'export : ${apiErrorMessage(e) ?: "erreur inconnue"}",
                     long = true,
                 )
             }
@@ -205,7 +209,7 @@ fun SettingsScreen(
                 throw e
             } catch (e: Exception) {
                 uiMessages.show(
-                    "Lecture du fichier impossible : ${e.message ?: "erreur inconnue"}",
+                    "Lecture du fichier impossible : ${e.message ?: "erreur inconnue"}",
                     long = true,
                 )
             }
@@ -213,15 +217,8 @@ fun SettingsScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-    // Header and offline banner stay put; the settings scroll below them.
-    Text(
-        "Réglages",
-        style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-            .semantics { heading() },
-    )
+    // Top bar and offline banner stay put; the settings scroll below them.
+    AppTopBar(title = "Réglages")
     SyncBanner(LocalSyncStatus.current)
     Column(
         Modifier
@@ -234,18 +231,11 @@ fun SettingsScreen(
         UpdateCard(updateViewModel)
 
         SettingsSectionTitle("Profil courant")
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf(current.user1, current.user2).filter { it.isNotBlank() }.forEach { name ->
-                if (current.currentUser == name) {
-                    Button(onClick = { viewModel.setCurrentUser(name) }) { Text(name) }
-                } else {
-                    OutlinedButton(onClick = { viewModel.setCurrentUser(name) }) { Text(name) }
-                }
-            }
-        }
+        ChoiceRow(
+            options = listOf(current.user1, current.user2).filter { it.isNotBlank() }.map { it to it },
+            selected = current.currentUser,
+            onSelect = viewModel::setCurrentUser,
+        )
 
         HorizontalDivider()
         SettingsSectionTitle("Apparence")
@@ -280,7 +270,7 @@ fun SettingsScreen(
         if (current.notificationsEnabled && notifPermissionMissing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Android bloque les notifications de l'app : les alertes ne s'afficheront pas.",
+                    "Android bloque les notifications de l'app : les alertes ne s'afficheront pas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
@@ -291,18 +281,11 @@ fun SettingsScreen(
 
         HorizontalDivider()
         SettingsSectionTitle("Reconnaissance vocale")
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf("fr-FR" to "Français", "en-US" to "English").forEach { (code, label) ->
-                if (current.voiceLanguage == code) {
-                    Button(onClick = { viewModel.setVoiceLanguage(code) }) { Text(label) }
-                } else {
-                    OutlinedButton(onClick = { viewModel.setVoiceLanguage(code) }) { Text(label) }
-                }
-            }
-        }
+        ChoiceRow(
+            options = listOf("fr-FR" to "Français", "en-US" to "English"),
+            selected = current.voiceLanguage,
+            onSelect = viewModel::setVoiceLanguage,
+        )
 
         HorizontalDivider()
         SettingsSectionTitle("Zones")
@@ -328,7 +311,7 @@ fun SettingsScreen(
             ) {
                 Text("Gérer les zones")
                 Text(
-                    "Créer, renommer, réorganiser ou supprimer : dans l'onglet Maison.",
+                    "Créer, renommer, réorganiser ou supprimer : dans l'onglet Maison.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -371,7 +354,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
-                        if (editable) Modifier.clickable { editingCategory = category }
+                        if (editable) Modifier.clickable(onClickLabel = "Modifier") { editingCategory = category }
                         // One TalkBack node (name + « Monter » / « Descendre »)
                         // even when the row itself is not clickable.
                         else Modifier.semantics(mergeDescendants = true) {},
@@ -422,9 +405,13 @@ fun SettingsScreen(
             onToggle = { advancedOpen = !advancedOpen },
         )
         if (advancedOpen) {
-            Text("Serveur NAS", fontWeight = FontWeight.SemiBold)
             Text(
-                "Adresse utilisée : ${viewModel.nasAddress()}",
+                "Serveur NAS",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                "Adresse utilisée : ${viewModel.nasAddress()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -485,7 +472,11 @@ fun SettingsScreen(
                 onCheckedChange = viewModel::setDebugMode,
             )
 
-            Text("Sauvegarde", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Sauvegarde",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -501,7 +492,7 @@ fun SettingsScreen(
                 ) { Text("Importer (JSON)") }
             }
             if (!connected) {
-                NasRequiredHint("Hors ligne : l'export et l'import passent par le NAS.")
+                NasRequiredHint("Hors ligne : l'export et l'import passent par le NAS.")
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -583,7 +574,7 @@ private fun DeleteCategoryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Supprimer « ${category.nom} » ?") },
+        title = { Text("Supprimer « ${category.nom} » ?") },
         text = {
             when {
                 count == 0 -> Text("Cette catégorie est vide. La suppression est définitive.")
@@ -595,21 +586,26 @@ private fun DeleteCategoryDialog(
                 else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         "Cette catégorie contient $count objet${if (count > 1) "s" else ""}. " +
-                            "Choisissez la catégorie qui les accueillera :",
+                            "Choisissez la catégorie qui les accueillera :",
                     )
-                    otherCategories.forEach { candidate ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { targetId = candidate.id },
-                        ) {
-                            RadioButton(
-                                selected = targetId == candidate.id,
-                                onClick = { targetId = candidate.id },
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(candidate.nom)
+                    // One radio row per category: 48 dp, read as a radio button.
+                    Column(Modifier.selectableGroup()) {
+                        otherCategories.forEach { candidate ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .selectable(
+                                        selected = targetId == candidate.id,
+                                        role = Role.RadioButton,
+                                        onClick = { targetId = candidate.id },
+                                    ),
+                            ) {
+                                RadioButton(selected = targetId == candidate.id, onClick = null)
+                                Spacer(Modifier.width(12.dp))
+                                Text(candidate.nom)
+                            }
                         }
                     }
                 }
@@ -644,7 +640,6 @@ private fun SettingsSectionTitle(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
         modifier = Modifier.semantics { heading() },
     )
 }
@@ -696,35 +691,44 @@ private fun SwitchRow(
     }
 }
 
-/** Système / Clair / Sombre, as radio rows (each one a 48 dp target). */
+/** Système / Clair / Sombre, as a segmented button. */
 @Composable
 private fun ThemeModeSelector(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
-    Column(Modifier.selectableGroup()) {
-        ThemeMode.entries.forEach { mode ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .selectable(
-                        selected = mode == selected,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(mode) },
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = mode == selected, onClick = null)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(mode.label)
-                    if (mode == ThemeMode.SYSTEM) {
-                        Text(
-                            "Suit le réglage clair / sombre du téléphone.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ChoiceRow(
+            options = ThemeMode.entries.map { it to it.label },
+            selected = selected,
+            onSelect = onSelect,
+        )
+        if (selected == ThemeMode.SYSTEM) {
+            Text(
+                "Suit le réglage clair / sombre du téléphone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * A small exclusive choice (profil, thème, langue) as a full-width
+ * segmented button: one tap, the selection is always visible.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> ChoiceRow(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    if (options.isEmpty()) return
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, (value, label) ->
+            SegmentedButton(
+                selected = value == selected,
+                onClick = { onSelect(value) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) { Text(label) }
         }
     }
 }

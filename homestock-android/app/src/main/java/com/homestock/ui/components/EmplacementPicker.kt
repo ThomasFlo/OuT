@@ -191,7 +191,7 @@ fun EmplacementField(
     place: PlaceSummary?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "Où ?",
+    label: String = "Où ?",
     placeholder: String = "Choisir un emplacement",
     isError: Boolean = false,
     supportingText: String? = null,
@@ -294,7 +294,7 @@ fun EmplacementPickerSheet(
     onPick: (PlaceSummary) -> Unit,
     selectedEmplacementId: Long? = null,
     initialZoneId: Long? = null,
-    title: String = "Où ?",
+    title: String = "Où ?",
     onCreateZone: (() -> Unit)? = null,
     viewModel: EmplacementPickerViewModel = hiltViewModel(),
 ) {
@@ -482,7 +482,7 @@ private fun PickerList(
         if (data.zones.isEmpty()) {
             item(key = "empty") {
                 Text(
-                    "Aucune zone pour l'instant : créez-en une dans l'onglet Maison.",
+                    "Aucune zone pour l'instant : créez-en une dans l'onglet Maison.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
@@ -492,7 +492,7 @@ private fun PickerList(
         if (noMatch) {
             item(key = "no-match") {
                 Text(
-                    "Aucun emplacement ne correspond à « $query ». " +
+                    "Aucun emplacement ne correspond à « $query ». " +
                         "Ouvrez une zone pour le créer.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -562,7 +562,7 @@ private fun PickerList(
                     }
                     if (!connected) {
                         NasRequiredHint(
-                            "Hors ligne : créer une zone a besoin du NAS.",
+                            "Hors ligne : créer une zone a besoin du NAS.",
                             Modifier.padding(start = 12.dp),
                         )
                     }
@@ -592,8 +592,7 @@ private fun SheetSectionHeader(text: String, icon: ImageVector? = null) {
         }
         Text(
             text,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
         )
     }
@@ -633,8 +632,7 @@ private fun ZoneHeaderRow(
         Column(Modifier.weight(1f)) {
             Text(
                 zone.nom,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium,
             )
             Text(
                 when (emplacementCount) {
@@ -773,7 +771,7 @@ private fun NewEmplacementRow(
         }
         if (!connected) {
             NasRequiredHint(
-                "Hors ligne : créer un emplacement a besoin du NAS.",
+                "Hors ligne : créer un emplacement a besoin du NAS.",
                 Modifier.padding(start = 12.dp),
             )
         }

@@ -52,9 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -62,9 +62,10 @@ import androidx.compose.ui.unit.dp
 import com.homestock.domain.model.EtatOptions
 import com.homestock.domain.model.SearchResult
 import com.homestock.domain.model.WineTypes
-import com.homestock.ui.components.GalleryPickerButton
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
+import com.homestock.ui.components.PhotoPickerState
+import com.homestock.ui.components.PhotoSourceButtons
 import com.homestock.ui.components.PhotoThumbnail
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -120,8 +121,7 @@ internal fun ObjetPhotoSection(
     url: String?,
     uploading: Boolean,
     busy: Boolean,
-    onCamera: () -> Unit,
-    onGalleryBytes: (ByteArray) -> Unit,
+    picker: PhotoPickerState,
     onRemove: () -> Unit,
 ) {
     val connected = LocalSyncStatus.current.connected
@@ -141,7 +141,7 @@ internal fun ObjetPhotoSection(
                     modifier = Modifier.size(32.dp),
                 )
             } else {
-                PhotoThumbnail(url, size = 88, contentDescription = "Photo de l'objet, agrandir")
+                PhotoThumbnail(url, size = 88, contentDescription = "Photo de l'objet, toucher pour agrandir")
             }
             if (uploading) {
                 CircularProgressIndicator(
@@ -158,15 +158,7 @@ internal fun ObjetPhotoSection(
                 if (uploading) "Envoi de la photo…" else "Photo (facultative)",
                 style = MaterialTheme.typography.labelLarge,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onCamera, enabled = connected && !busy) {
-                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Caméra")
-                }
-                Spacer(Modifier.width(8.dp))
-                GalleryPickerButton(onBytes = onGalleryBytes, enabled = connected && !busy)
-            }
+            PhotoSourceButtons(picker, enabled = connected && !busy)
             if (!url.isNullOrBlank() && !uploading) {
                 TextButton(
                     onClick = onRemove,
@@ -176,7 +168,7 @@ internal fun ObjetPhotoSection(
         }
     }
     if (!connected) {
-        NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
+        NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
     }
 }
 
@@ -193,7 +185,7 @@ internal fun SimilarObjetsRow(
     if (suggestions.isEmpty()) return
     Column {
         Text(
-            "Déjà dans la maison :",
+            "Déjà dans la maison :",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -371,8 +363,7 @@ internal fun EmplacementPhotoSection(
     photoUrl: String?,
     uploading: Boolean,
     busy: Boolean,
-    onCamera: () -> Unit,
-    onGalleryBytes: (ByteArray) -> Unit,
+    picker: PhotoPickerState,
     onRemove: () -> Unit,
 ) {
     val connected = LocalSyncStatus.current.connected
@@ -380,35 +371,38 @@ internal fun EmplacementPhotoSection(
         Text(
             if (uploading) "Envoi de la photo de l'emplacement…" else "Photo de l'emplacement",
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
         )
         Text(
             when {
                 emplacementNom == null -> "Choisissez d'abord où le ranger."
                 photoUrl != null && emplacementHasPhoto ->
-                    "Cette photo remplacera celle de « $emplacementNom »."
-                photoUrl != null -> "Cette photo sera ajoutée à « $emplacementNom »."
-                else -> "Aide à retrouver « $emplacementNom » d'un coup d'œil."
+                    "Cette photo remplacera celle de « $emplacementNom »."
+                photoUrl != null -> "Cette photo sera ajoutée à « $emplacementNom »."
+                else -> "Aide à retrouver « $emplacementNom » d'un coup d'œil."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (emplacementNom != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onCamera, enabled = connected && !busy) { Text("Caméra") }
-                Spacer(Modifier.width(8.dp))
-                GalleryPickerButton(onBytes = onGalleryBytes, enabled = connected && !busy)
-                Spacer(Modifier.width(12.dp))
-                PhotoThumbnail(photoUrl, size = 56)
-                if (photoUrl != null && !uploading) {
-                    IconButton(onClick = onRemove) {
-                        Icon(Icons.Filled.Clear, contentDescription = "Retirer la photo de l'emplacement")
+            PhotoSourceButtons(picker, enabled = connected && !busy)
+            if (photoUrl != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PhotoThumbnail(
+                        photoUrl,
+                        size = 56,
+                        contentDescription = "Photo de l'emplacement, toucher pour agrandir",
+                    )
+                    if (!uploading) {
+                        IconButton(onClick = onRemove) {
+                            Icon(Icons.Filled.Clear, contentDescription = "Retirer la photo de l'emplacement")
+                        }
                     }
                 }
             }
         }
         if (!connected && emplacementNom != null) {
-            NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
+            NasRequiredHint("Hors ligne : les photos sont envoyées au NAS.")
         }
     }
 }
@@ -421,7 +415,11 @@ internal fun WineFields(
     onUpdate: ((AddFormState) -> AddFormState) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Cave à vins", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Cave à vins",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         OutlinedTextField(
             value = state.vinAppellation,
             onValueChange = { v -> onUpdate { it.copy(vinAppellation = v) } },
@@ -456,7 +454,7 @@ internal fun WineFields(
                 modifier = Modifier.weight(1f),
             )
         }
-        Text("Type", style = MaterialTheme.typography.labelLarge)
+        Text("Type", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WineTypes.ALL.forEach { type ->
                 FilterChip(

@@ -26,7 +26,7 @@ fun apiErrorMessage(throwable: Throwable, nasAddress: String? = null): String? {
     if (cause is ConnectException) {
         val addr = nasAddress?.let { " ($it)" } ?: ""
         return "Impossible de joindre le serveur NAS$addr.\n" +
-            "Vérifie l'adresse IP et le port dans Paramètres → Serveur NAS."
+            "Vérifiez l'adresse IP et le port dans Réglages → Avancé → Serveur NAS."
     }
 
     val http = throwable as? HttpException ?: return throwable.message

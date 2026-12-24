@@ -140,7 +140,7 @@ class AddWineViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         creatingZone = false,
-                        error = "Création de la zone impossible : " +
+                        error = "Création de la zone impossible : " +
                             (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                     )
                 }
@@ -158,7 +158,7 @@ class AddWineViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         uploading = false,
-                        error = "L'envoi de la photo a échoué (NAS injoignable ?). " +
+                        error = "L'envoi de la photo a échoué (NAS injoignable ?). " +
                             "La photo précédente est conservée, réessayez.",
                     )
                 }
@@ -190,11 +190,11 @@ class AddWineViewModel @Inject constructor(
         }
         val empId = s.emplacementId
         if (empId == null) {
-            _state.update { it.copy(error = "Choisissez où ranger la bouteille (« Où ? »).") }
+            _state.update { it.copy(error = "Choisissez où ranger la bouteille (« Où ? »).") }
             return
         }
         if (s.uploading) {
-            _state.update { it.copy(error = "Patientez : la photo est en cours d'envoi.") }
+            _state.update { it.copy(error = "Patientez : la photo est en cours d'envoi.") }
             return
         }
         if (!saveInFlight.compareAndSet(false, true)) return

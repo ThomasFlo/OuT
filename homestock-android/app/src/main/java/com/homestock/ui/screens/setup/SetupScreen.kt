@@ -46,7 +46,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -225,7 +224,11 @@ fun SetupScreen(viewModel: SetupViewModel = hiltViewModel()) {
         )
 
         if (user1.isNotBlank() || user2.isNotBlank()) {
-            Text("Qui utilise ce téléphone ?", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Qui utilise ce téléphone ?",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -304,10 +307,9 @@ private fun UnreachableCard(
                 Text(
                     "Impossible de joindre le NAS",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
                 )
             }
-            Text("Adresse essayée : $address", style = MaterialTheme.typography.bodyMedium)
+            Text("Adresse essayée : $address", style = MaterialTheme.typography.bodyMedium)
             Text(
                 "Vérifiez que le téléphone est connecté au Wi-Fi de la maison, que le NAS " +
                     "est allumé, et que l'adresse est la bonne (elle s'affiche dans " +

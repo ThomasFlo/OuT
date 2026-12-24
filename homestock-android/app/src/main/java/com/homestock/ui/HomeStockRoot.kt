@@ -189,6 +189,7 @@ private fun MainScaffold(
     }
 
     val retrySync = remember(viewModel) { { viewModel.retrySync() } }
+    val refresh: suspend () -> Unit = remember(viewModel) { { viewModel.refresh() } }
     val problem = !connected || pendingSync > 0
     val syncStatus = SyncStatus(
         connected = connected,
@@ -196,6 +197,7 @@ private fun MainScaffold(
         syncing = syncing,
         onRetry = retrySync,
         bannerDue = rememberSyncBannerDue(problem),
+        refresh = refresh,
     )
 
     val onTabRoot = BottomTab.isTabRoute(currentRoute)
@@ -376,6 +378,7 @@ private fun MainScaffold(
                         CategoryDetailScreen(
                             onBack = { navController.popIfCurrent(entry) },
                             onObjet = openObjet,
+                            onAdd = { navController.navigate(Routes.ADD) },
                         )
                     }
                     composable(Routes.OBJET_DETAIL) { entry ->
@@ -384,7 +387,7 @@ private fun MainScaffold(
                             onEdit = { navController.navigate(Routes.editObjet(it)) },
                             onZone = { navController.navigate(Routes.zoneDetail(it)) },
                             onCategory = { navController.navigate(Routes.categoryDetail(it)) },
-                            // « Aussi dans ce rangement »: another fiche on top.
+                            // « Aussi dans cet emplacement »: another fiche on top.
                             onObjet = openObjet,
                             connected = connected,
                         )

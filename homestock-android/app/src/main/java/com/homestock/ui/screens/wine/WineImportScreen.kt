@@ -2,6 +2,7 @@ package com.homestock.ui.screens.wine
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Edit
@@ -48,39 +49,35 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.domain.model.Sites
 import com.homestock.domain.model.WineTypes
-import com.homestock.ui.components.CameraCapture
+import com.homestock.ui.components.AppTopBar
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.CreateZoneDialog
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
+import com.homestock.ui.components.PhotoCamera
 import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.ZoneSiteDropdown
-import com.homestock.ui.components.rememberGalleryPicker
-import com.homestock.ui.feedback.LocalUiMessages
+import com.homestock.ui.components.rememberPhotoPicker
 import com.homestock.util.formatThousands
 
 /** Longest side of the photo sent to the NAS: labels stay readable. */
@@ -92,7 +89,6 @@ private const val SCAN_MAX_DIM = 2048
  *
  * @param onDone back to the list with the message to show ("4 bouteilles ajoutées").
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun WineImportScreen(
     onBack: () -> Unit,
@@ -103,23 +99,16 @@ fun WineImportScreen(
     val zones by viewModel.zones.collectAsStateWithLifecycle()
     val knownSites by viewModel.knownSites.collectAsStateWithLifecycle()
     val emplacements by viewModel.emplacements.collectAsStateWithLifecycle()
-    val uiMessages = LocalUiMessages.current
-    var capturing by rememberSaveable { mutableStateOf(false) }
     var editingKey by remember { mutableStateOf<Int?>(null) }
     var showCreateZone by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     // The labels are read on the NAS: no scan while it is unreachable.
     val connected = LocalSyncStatus.current.connected
 
-    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
-        if (!granted) {
-            capturing = false
-            uiMessages.showWithSettingsAction("Autorisez la caméra pour photographier les bouteilles.")
-        }
-    }
-    // Registered before the auto-start effect below launches it.
-    val pickFromGallery = rememberGalleryPicker(
-        onBytes = { bytes -> viewModel.scan(bytes) },
+    // Registered before the auto-start effect below opens it.
+    val photo = rememberPhotoPicker(
+        onPhoto = { bytes -> viewModel.scan(bytes) },
+        cameraDeniedMessage = "Autorisez la caméra pour photographier les bouteilles.",
         maxDim = SCAN_MAX_DIM,
     )
 
@@ -129,15 +118,15 @@ fun WineImportScreen(
         val source = viewModel.consumeAutoSource()
         if (!connected) return@LaunchedEffect
         when (source) {
-            WineImportSource.CAMERA.arg -> capturing = true
-            WineImportSource.GALLERY.arg -> pickFromGallery()
+            WineImportSource.CAMERA.arg -> photo.openCamera()
+            WineImportSource.GALLERY.arg -> photo.openGallery()
             else -> Unit
         }
     }
 
     fun requestBack() {
         when {
-            capturing -> capturing = false
+            photo.cameraRequested -> photo.closeCamera()
             state.step == ImportStep.SAVING -> Unit // let the save finish
             state.step == ImportStep.REVIEW && state.bottles.isNotEmpty() -> showDiscardConfirm = true
             else -> onBack()
@@ -145,32 +134,17 @@ fun WineImportScreen(
     }
     BackHandler { requestBack() }
 
-    LaunchedEffect(capturing) {
-        if (capturing && !cameraPermission.status.isGranted) {
-            cameraPermission.launchPermissionRequest()
-        }
-    }
-    if (capturing && cameraPermission.status.isGranted) {
-        CameraCapture(
-            onCaptured = { bytes ->
-                capturing = false
-                viewModel.scan(bytes)
-            },
-            onClose = { capturing = false },
-            maxDim = SCAN_MAX_DIM,
-        )
+    if (photo.cameraVisible) {
+        PhotoCamera(photo)
         return
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Importer depuis une photo", modifier = Modifier.semantics { heading() }) },
-                navigationIcon = {
-                    IconButton(onClick = { requestBack() }, enabled = state.step != ImportStep.SAVING) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
-                },
+            AppTopBar(
+                title = "Importer depuis une photo",
+                onBack = { requestBack() },
+                backEnabled = state.step != ImportStep.SAVING,
             )
         },
         bottomBar = {
@@ -196,8 +170,8 @@ fun WineImportScreen(
             ImportStep.PICK -> PickStep(
                 error = state.error,
                 connected = connected,
-                onCamera = { viewModel.clearError(); capturing = true },
-                onGallery = { viewModel.clearError(); pickFromGallery() },
+                onCamera = { viewModel.clearError(); photo.openCamera() },
+                onGallery = { viewModel.clearError(); photo.openGallery() },
                 modifier = Modifier.padding(padding),
             )
             ImportStep.SCANNING -> ScanningStep(Modifier.padding(padding))
@@ -252,7 +226,7 @@ fun WineImportScreen(
 
     if (showDiscardConfirm) {
         ConfirmDialog(
-            title = "Abandonner l'import ?",
+            title = "Abandonner l'import ?",
             message = "Les bouteilles reconnues ne seront pas ajoutées.",
             confirmLabel = "Abandonner",
             dismissLabel = "Continuer",
@@ -291,7 +265,7 @@ private fun PickStep(
         )
         Text(
             "Photographiez une étagère, étiquettes face à vous et bien éclairées. " +
-                "Les bouteilles sont reconnues en quelques secondes ; " +
+                "Les bouteilles sont reconnues en quelques secondes ; " +
                 "vous vérifiez avant de les ajouter.",
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyLarge,
@@ -301,7 +275,7 @@ private fun PickStep(
         }
         if (!connected) {
             NasRequiredHint(
-                "Hors ligne : la lecture des étiquettes se fait sur le NAS. " +
+                "Hors ligne : la lecture des étiquettes se fait sur le NAS. " +
                     "Réessayez une fois connecté.",
             )
         }
@@ -366,7 +340,7 @@ private fun ReviewStep(
                     Text(
                         "$n bouteille${if (n > 1) "s" else ""} reconnue${if (n > 1) "s" else ""}",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         "Vérifiez et corrigez si besoin, puis ajoutez.",
@@ -377,7 +351,7 @@ private fun ReviewStep(
                     state.scanCredits?.let { credits ->
                         Text(
                             buildString {
-                                append("Lecture : ${formatThousands(credits)} crédits")
+                                append("Lecture : ${formatThousands(credits)} crédits")
                                 state.modelLabel?.let { append(" · $it") }
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -439,16 +413,21 @@ private fun ImportBottleCard(
                     checked = bottle.selected,
                     onCheckedChange = { onToggle() },
                     enabled = enabled,
+                    // TalkBack: « Ajouter Château X, case cochée ».
+                    modifier = Modifier.semantics { contentDescription = "Ajouter ${bottle.title}" },
                 )
                 Column(
                     Modifier
                         .weight(1f)
-                        .clickable(enabled = enabled, onClick = onEdit),
+                        .clickable(
+                            enabled = enabled,
+                            onClickLabel = "Modifier",
+                            onClick = onEdit,
+                        ),
                 ) {
                     Text(
                         bottle.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
                         color = if (bottle.selected) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -483,7 +462,7 @@ private fun ImportBottleCard(
                 }
                 if (bottle.confiance == "faible") {
                     Text(
-                        "Lecture incertaine : vérifiez cette bouteille.",
+                        "Lecture incertaine : vérifiez cette bouteille.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -536,8 +515,7 @@ private fun ExistingWineRow(
             Text(
                 if (bottle.createNew) "Déjà en cave · nouvelle fiche séparée"
                 else "Déjà en cave · +${WineImportLogic.bottles(bottle.quantite)}",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleSmall,
             )
             Text(
                 if (bottle.createNew) "La fiche existante (${WineImportLogic.bottles(currentCount)}) reste inchangée."
@@ -545,13 +523,25 @@ private fun ExistingWineRow(
                     "(${WineImportLogic.bottles(currentCount)} → ${currentCount + bottle.quantite}).",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // The whole row is the switch (48 dp, one TalkBack node).
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = bottle.createNew,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        onValueChange = onCreateNew,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     "Créer une nouvelle fiche",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
-                Switch(checked = bottle.createNew, onCheckedChange = onCreateNew, enabled = enabled)
+                Switch(checked = bottle.createNew, onCheckedChange = null, enabled = enabled)
             }
         }
     }
@@ -574,9 +564,9 @@ private fun DestinationSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "Où les ranger ?",
+            "Où les ranger ?",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
         )
         if (state.newFicheCount == 0) {
             Text(
@@ -653,7 +643,7 @@ private fun DestinationPickers(
                 modifier = Modifier.fillMaxWidth(),
             )
             if (!connected) {
-                NasRequiredHint("Hors ligne : créer un emplacement a besoin du NAS.")
+                NasRequiredHint("Hors ligne : créer un emplacement a besoin du NAS.")
             }
         }
     }
@@ -666,13 +656,22 @@ private fun AutoEnrichRow(
     onAutoEnrich: (Boolean) -> Unit,
 ) {
     val available = state.enrichUnavailable == null
+    // The whole row is the checkbox (one TalkBack node with its explanation).
     Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .toggleable(
+                value = state.autoEnrich && available,
+                enabled = enabled && available,
+                role = Role.Checkbox,
+                onValueChange = onAutoEnrich,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
             checked = state.autoEnrich && available,
-            onCheckedChange = onAutoEnrich,
+            onCheckedChange = null,
             enabled = enabled && available,
         )
         Column(Modifier.weight(1f)) {
@@ -751,7 +750,7 @@ private fun EditBottleDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("Couleur", style = MaterialTheme.typography.labelLarge)
+                Text("Couleur", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WineTypes.ALL.forEach { t ->
                         FilterChip(

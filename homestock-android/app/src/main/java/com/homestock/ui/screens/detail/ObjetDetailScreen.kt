@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
@@ -50,18 +48,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,11 +74,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -93,11 +88,13 @@ import com.homestock.data.remote.WINE_TIER_STANDARD
 import com.homestock.data.remote.dto.VinDto
 import com.homestock.data.remote.dto.WineEnrichTierDto
 import com.homestock.domain.model.Categories
+import com.homestock.ui.components.AppTopBar
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.EmplacementPickerSheet
 import com.homestock.ui.components.EnlargeableImage
 import com.homestock.ui.components.ExpirationBadge
 import com.homestock.ui.components.NasRequiredHint
+import com.homestock.ui.components.OverflowMenu
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.StaticChip
 import com.homestock.ui.components.ZoneIcons
@@ -119,10 +116,9 @@ import java.util.Locale
  *  3. [Déplacer] [Modifier] [Lire];
  *  4. objets: quantity [−] N [+] — wines: bottles + « Déboucher », drinking
  *     window / urgency, « Conseils du sommelier »;
- *  5. notes, photo, péremption, « Aussi dans ce rangement (N) ».
+ *  5. notes, photo, péremption, « Aussi dans cet emplacement (N) ».
  * « Supprimer » is in the ⋮ menu (with « Annuler »).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ObjetDetailScreen(
     onBack: () -> Unit,
@@ -137,7 +133,6 @@ fun ObjetDetailScreen(
     val siblings by viewModel.siblings.collectAsStateWithLifecycle()
     val objet = state.objet
     val confirmHaptic = rememberConfirmHaptic()
-    var menuOpen by remember { mutableStateOf(false) }
     var showOpenBottleConfirm by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
 
@@ -145,39 +140,30 @@ fun ObjetDetailScreen(
     // to the app-level snackbar (UiMessages), which outlives this screen.
     Scaffold(
         topBar = {
-            TopAppBar(
-                // The name is the fiche's title, shown once, under the hero.
-                title = {},
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
-                },
+            // The name is the fiche's title, shown once, under the hero.
+            AppTopBar(
+                title = "",
+                onBack = onBack,
                 actions = {
                     if (objet != null && !state.deleted) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "Plus d'options")
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuOpen = false
-                                        confirmHaptic()
-                                        // Hidden at once, « Annuler » in the snackbar.
-                                        viewModel.delete()
-                                        onBack()
-                                    },
-                                )
-                            }
+                        OverflowMenu { dismiss ->
+                            DropdownMenuItem(
+                                text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    dismiss()
+                                    confirmHaptic()
+                                    // Hidden at once, « Annuler » in the snackbar.
+                                    viewModel.delete()
+                                    onBack()
+                                },
+                            )
                         }
                     }
                 },
@@ -230,8 +216,8 @@ fun ObjetDetailScreen(
     if (showOpenBottleConfirm && objet != null) {
         val left = (objet.vinNombreBouteilles ?: 0) - 1
         ConfirmDialog(
-            title = "Déboucher une bouteille ?",
-            message = "« ${objet.vinAppellation ?: objet.nom} » : il en restera " +
+            title = "Déboucher une bouteille ?",
+            message = "« ${objet.vinAppellation ?: objet.nom} » : il en restera " +
                 "${left.coerceAtLeast(0)}.",
             confirmLabel = "Déboucher",
             onConfirm = {
@@ -460,8 +446,8 @@ private fun LocationHero(
     val emp = emplacementNom?.takeIf { it.isNotBlank() }
     Card(
         // With a photo, a tap opens the full-screen viewer (finding *where* the
-        // object is, is the whole point of this card); « Aussi dans ce
-        // rangement › » leads to the zone. Without a photo there's nothing to
+        // object is, is the whole point of this card); « Aussi dans cet
+        // emplacement › » leads to the zone. Without a photo there's nothing to
         // enlarge, so the card navigates to the zone.
         modifier = Modifier
             .fillMaxWidth()
@@ -546,8 +532,7 @@ private fun LocationHero(
                     Text(
                         (zoneNom ?: "Sans zone") + if (emp != null) " ›" else "",
                         color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 }
                 if (emp != null) {
@@ -555,16 +540,14 @@ private fun LocationHero(
                     Text(
                         emp,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp,
-                        lineHeight = 28.sp,
+                        style = MaterialTheme.typography.headlineSmall,
                     )
                 }
                 if (!emplacementDescription.isNullOrBlank()) {
                     Text(
                         emplacementDescription,
                         color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
@@ -581,7 +564,6 @@ private fun TitleBlock(objet: ObjetEntity, isWine: Boolean, onCategory: () -> Un
         Text(
             objet.nom,
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.semantics { heading() },
         )
         if (isWine) {
@@ -685,14 +667,13 @@ private fun QuantityCard(
             Text(
                 if (unit != null) "$quantite $unit" else quantite.toString(),
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .widthIn(min = 56.dp)
                     .padding(horizontal = 8.dp)
                     .semantics {
                         liveRegion = LiveRegionMode.Polite
-                        contentDescription = "Quantité : $quantite" + (unit?.let { " $it" } ?: "")
+                        contentDescription = "Quantité : $quantite" + (unit?.let { " $it" } ?: "")
                     },
             )
             FilledTonalIconButton(onClick = onPlus) {
@@ -729,7 +710,6 @@ private fun BottlesCard(
                     Text(
                         count.toString(),
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         if (count > 1) "bouteilles en cave" else "bouteille en cave",
@@ -742,7 +722,7 @@ private fun BottlesCard(
                 ) { Text(if (opening) "Débouchage…" else "Déboucher") }
             }
             if (!connected) {
-                NasRequiredHint("Hors ligne : déboucher une bouteille a besoin du NAS.")
+                NasRequiredHint("Hors ligne : déboucher une bouteille a besoin du NAS.")
             }
         }
     }
@@ -794,12 +774,12 @@ private fun DrinkingWindowCard(apogeeMin: Int?, apogeeMax: Int?, keepMax: Int?) 
         null -> "Quand le boire"
     }
     val reason = when (urgency) {
-        DrinkUrgency.PAST_LIMIT -> "À ne plus garder : la date limite ($keepMax) est passée."
+        DrinkUrgency.PAST_LIMIT -> "À ne plus garder : la date limite ($keepMax) est passée."
         DrinkUrgency.PAST_PEAK ->
             "Hors de sa fenêtre idéale depuis $apogeeMax" + (keepMax?.let { ", à boire avant $it" } ?: "") + "."
         DrinkUrgency.NEAR_LIMIT -> "Sa fenêtre se ferme bientôt (avant $keepMax)."
         DrinkUrgency.AT_PEAK -> "Dans sa fenêtre idéale" + (apogeeMax?.let { " jusqu'en $it" } ?: "") + "."
-        DrinkUrgency.TOO_EARLY -> "Trop jeune : à boire à partir de $apogeeMin."
+        DrinkUrgency.TOO_EARLY -> "Trop jeune : à boire à partir de $apogeeMin."
         null -> null
     }
     Card(
@@ -813,7 +793,7 @@ private fun DrinkingWindowCard(apogeeMin: Int?, apogeeMax: Int?, keepMax: Int?) 
             ) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(label, style = MaterialTheme.typography.titleMedium)
             }
             reason?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             DrinkingWindowRows(apogeeMin = apogeeMin, apogeeMax = apogeeMax, keepMax = keepMax)
@@ -862,7 +842,6 @@ private fun SommelierCard(
             Text(
                 "Conseils du sommelier",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
             )
 
@@ -895,7 +874,11 @@ private fun SommelierCard(
             // click target that does nothing).
             enrichment?.pairingsIdeal?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.size(4.dp))
-                Text("Accords idéaux", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Accords idéaux",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -906,7 +889,11 @@ private fun SommelierCard(
             }
             enrichment?.pairingsPossible?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.size(2.dp))
-                Text("Aussi possible", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Aussi possible",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -972,15 +959,14 @@ private fun SommelierCard(
             }
 
             if (!connected && !enriching) {
-                NasRequiredHint("Hors ligne : les conseils du sommelier ont besoin du NAS.")
+                NasRequiredHint("Hors ligne : les conseils du sommelier ont besoin du NAS.")
             }
 
             // Outcome of the last analysis: model and credits really spent.
             if (!enriching && !enrichResult.isNullOrBlank()) {
                 Text(
                     enrichResult,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelMedium,
                 )
             }
         }
@@ -1014,7 +1000,6 @@ private fun InfoCard(title: String, content: @Composable () -> Unit) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
             )
             content()
@@ -1047,7 +1032,7 @@ private fun ExpirationRow(dateMillis: Long) {
 }
 
 /**
- * « Aussi dans ce rangement (N) › »: the other objets of the emplacement in
+ * « Aussi dans cet emplacement (N) › »: the other objets of the emplacement in
  * a horizontal strip (each opens its fiche); the header leads to the zone.
  */
 @Composable
@@ -1073,9 +1058,8 @@ private fun SameEmplacementSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Aussi dans ce rangement (${siblings.size})",
+                "Aussi dans cet emplacement (${siblings.size})",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
             if (onSeeAll != null) Icon(Icons.Filled.ChevronRight, contentDescription = null)
@@ -1154,8 +1138,8 @@ private fun tierCaption(tier: WineEnrichTierDto): String {
 /** A tier as the user sees it: what it does, not which model runs it. */
 private fun tierTitle(tier: WineEnrichTierDto): String = when (tier.tier) {
     WINE_TIER_STANDARD -> "Conseils du sommelier"
-    WINE_TIER_PRO -> "Pro : plus précise"
-    WINE_TIER_EXTRA -> "Extra : la plus poussée"
+    WINE_TIER_PRO -> "Pro : plus précise"
+    WINE_TIER_EXTRA -> "Extra : la plus poussée"
     WINE_TIER_LOCAL -> "Locale, sur le NAS (déconseillée)"
     else -> tier.label?.substringBefore(" · ")?.trim()?.takeIf { it.isNotEmpty() }
         ?: tier.tier.orEmpty()
@@ -1233,10 +1217,16 @@ private fun DrinkingWindowRows(apogeeMin: Int?, apogeeMax: Int?, keepMax: Int?) 
     keepMax?.let { DetailRow("À boire avant", it.toString()) }
 }
 
+/** « Label : valeur » in one text, so it wraps as a sentence at large font sizes. */
 @Composable
 private fun DetailRow(label: String, value: String) {
-    Row {
-        Text("$label : ", fontWeight = FontWeight.SemiBold)
-        Text(value)
-    }
+    val labelStyle = MaterialTheme.typography.titleSmall.toSpanStyle()
+    Text(
+        buildAnnotatedString {
+            withStyle(labelStyle) { append("$label :") }
+            append(" ")
+            append(value)
+        },
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }

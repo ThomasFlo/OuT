@@ -126,7 +126,7 @@ class ObjetDetailViewModel @Inject constructor(
     /** Debounced save of the quantity (« − » / « + » taps in a row = one save). */
     private var quantityJob: Job? = null
 
-    /** The other objets of the same emplacement (« Aussi dans ce rangement »). */
+    /** The other objets of the same emplacement (« Aussi dans cet emplacement »). */
     val siblings: StateFlow<List<ObjetEntity>> = _state
         .map { it.objet?.emplacementId }
         .distinctUntilChanged()
@@ -231,7 +231,7 @@ class ObjetDetailViewModel @Inject constructor(
                         is WineEnrichEvent.Queued ->
                             // The NAS limits how many analyses run at once.
                             _state.update {
-                                it.copy(enrichStatus = "En attente : une autre analyse est en cours…")
+                                it.copy(enrichStatus = "En attente : une autre analyse est en cours…")
                             }
                         WineEnrichEvent.Started ->
                             _state.update {
@@ -418,7 +418,7 @@ class ObjetDetailViewModel @Inject constructor(
             throw e
         } catch (e: Exception) {
             uiMessages.show(
-                "Quantité non enregistrée : " +
+                "Quantité non enregistrée : " +
                     (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                 long = true,
             )

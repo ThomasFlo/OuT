@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -73,7 +72,6 @@ fun UpdateCard(viewModel: UpdateViewModel, modifier: Modifier = Modifier) {
                         else -> "Mise à jour disponible"
                     },
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.semantics { heading() },
                 )
             }
@@ -88,7 +86,7 @@ fun UpdateCard(viewModel: UpdateViewModel, modifier: Modifier = Modifier) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     s.info.sizeBytes?.let {
-                        Text("Taille : ${humanSize(it)}", style = MaterialTheme.typography.bodySmall)
+                        Text("Taille : ${humanSize(it)}", style = MaterialTheme.typography.bodySmall)
                     }
                     s.info.notes?.takeIf { it.isNotBlank() }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall)
@@ -101,7 +99,7 @@ fun UpdateCard(viewModel: UpdateViewModel, modifier: Modifier = Modifier) {
 
                 is UpdateState.Downloading -> {
                     Text(
-                        "oùT ${s.info.versionName} : téléchargement et vérification…",
+                        "oùT ${s.info.versionName} : téléchargement et vérification…",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -138,7 +136,7 @@ fun UpdateCard(viewModel: UpdateViewModel, modifier: Modifier = Modifier) {
                     }
                     if (!canInstall) {
                         TextButton(onClick = { viewModel.install(s.file) }) {
-                            Text("J'ai autorisé : installer")
+                            Text("J'ai autorisé : installer")
                         }
                     }
                 }
@@ -176,7 +174,7 @@ fun VersionSection(viewModel: UpdateViewModel, modifier: Modifier = Modifier) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Application : ${viewModel.currentVersionName} (build ${viewModel.currentVersionCode})",
+            "Application : ${viewModel.currentVersionName} (build ${viewModel.currentVersionCode})",
             style = MaterialTheme.typography.bodyMedium,
         )
         val s = server

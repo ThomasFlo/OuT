@@ -101,7 +101,7 @@ class EmplacementPickerViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _createError.value = "Création impossible : " +
+                _createError.value = "Création impossible : " +
                     (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue")
             } finally {
                 _creating.value = false

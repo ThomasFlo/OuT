@@ -197,13 +197,13 @@ class SearchViewModel @Inject constructor(
                 _navigateToObjet.trySend(top.objet.localId)
             } else if (top != null) {
                 tts.speak(
-                    "Je n'ai pas trouvé exactement « $spokenQuery », " +
+                    "Je n'ai pas trouvé exactement « $spokenQuery », " +
                         "mais voici des objets similaires.",
                     voiceLanguage.value,
                 )
             } else {
                 tts.speak(
-                    "Je n'ai trouvé aucun objet correspondant à « $spokenQuery ».",
+                    "Je n'ai trouvé aucun objet correspondant à « $spokenQuery ».",
                     voiceLanguage.value,
                 )
             }

@@ -1,6 +1,5 @@
 package com.homestock.ui.screens.zones
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,27 +17,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,30 +46,28 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.data.local.EmplacementEntity
 import com.homestock.data.local.ZoneEntity
-import com.homestock.ui.components.CameraCapture
+import com.homestock.ui.components.AppTopBar
+import com.homestock.ui.components.EmptyState
 import com.homestock.ui.components.FullScreenImageDialog
 import com.homestock.ui.components.NasRequiredHint
 import com.homestock.ui.components.ObjetResultCard
+import com.homestock.ui.components.OverflowMenu
+import com.homestock.ui.components.PhotoCamera
+import com.homestock.ui.components.PhotoPickerState
+import com.homestock.ui.components.PhotoSourceButtons
+import com.homestock.ui.components.RefreshableBox
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.ZoneDot
 import com.homestock.ui.components.placeSummaryOf
-import com.homestock.ui.components.rememberGalleryPicker
-import com.homestock.ui.feedback.LocalUiMessages
-
-/** What the full-screen camera is taking a photo for. */
-private enum class PhotoTarget { NONE, SCREEN, DIALOG }
+import com.homestock.ui.components.rememberPhotoPicker
 
 /**
  * One emplacement: its photo (large, tap to enlarge; camera / gallery when
@@ -86,7 +76,6 @@ private enum class PhotoTarget { NONE, SCREEN, DIALOG }
  * emplacement, so several objets can be added in a row. ⋮: Modifier,
  * Supprimer (objets moved to another emplacement first, never lost).
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun EmplacementScreen(
     onBack: () -> Unit,
@@ -99,20 +88,19 @@ fun EmplacementScreen(
     val draft by viewModel.editor.draft.collectAsStateWithLifecycle()
     val photoUploading by viewModel.editor.photoUploading.collectAsStateWithLifecycle()
     val closed by viewModel.closed.collectAsStateWithLifecycle()
-    val uiMessages = LocalUiMessages.current
     val currentOnBack by rememberUpdatedState(onBack)
 
-    var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    var photoTarget by remember { mutableStateOf(PhotoTarget.NONE) }
-    val capturing = photoTarget != PhotoTarget.NONE
-    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
-        if (!granted) {
-            photoTarget = PhotoTarget.NONE
-            uiMessages.showWithSettingsAction("Autorisez la caméra pour photographier l'emplacement.")
-        }
-    }
-    val pickFromGallery = rememberGalleryPicker(onBytes = { bytes -> viewModel.setPhoto(bytes) })
+    // Two photos can be added here: the emplacement's own (no photo yet),
+    // and the one of the « Modifier » dialog.
+    val screenPhoto = rememberPhotoPicker(
+        onPhoto = { bytes -> viewModel.setPhoto(bytes) },
+        cameraDeniedMessage = "Autorisez la caméra pour photographier l'emplacement.",
+    )
+    val draftPhoto = rememberPhotoPicker(
+        onPhoto = { bytes -> viewModel.editor.uploadDraftPhoto(bytes) },
+        cameraDeniedMessage = "Autorisez la caméra pour photographier l'emplacement.",
+    )
 
     // Deleted here (or on the other phone): nothing left to show.
     val gone = closed || (state.loaded && state.emplacement == null)
@@ -120,24 +108,14 @@ fun EmplacementScreen(
         if (gone) currentOnBack()
     }
 
-    BackHandler(enabled = capturing) { photoTarget = PhotoTarget.NONE }
-    LaunchedEffect(capturing) {
-        if (capturing && !cameraPermission.status.isGranted) {
-            cameraPermission.launchPermissionRequest()
-        }
+    // Full-screen camera (back to the screen / the dialog once taken).
+    val cameraPicker = when {
+        screenPhoto.cameraVisible -> screenPhoto
+        draftPhoto.cameraVisible -> draftPhoto
+        else -> null
     }
-    if (capturing && cameraPermission.status.isGranted) {
-        CameraCapture(
-            onCaptured = { bytes ->
-                when (photoTarget) {
-                    PhotoTarget.DIALOG -> viewModel.editor.uploadDraftPhoto(bytes)
-                    PhotoTarget.SCREEN -> viewModel.setPhoto(bytes)
-                    PhotoTarget.NONE -> Unit
-                }
-                photoTarget = PhotoTarget.NONE
-            },
-            onClose = { photoTarget = PhotoTarget.NONE },
-        )
+    if (cameraPicker != null) {
+        PhotoCamera(cameraPicker)
         return
     }
 
@@ -147,50 +125,34 @@ fun EmplacementScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        emp?.nomEmplacement.orEmpty(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
-                },
+            AppTopBar(
+                title = emp?.nomEmplacement.orEmpty(),
+                onBack = onBack,
                 actions = {
                     if (emp != null) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "Options de l'emplacement")
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Modifier") },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                                    onClick = {
-                                        menuOpen = false
-                                        viewModel.editor.startEdit(emp)
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuOpen = false
-                                        confirmDelete = true
-                                    },
-                                )
-                            }
+                        OverflowMenu(contentDescription = "Options de l'emplacement") { dismiss ->
+                            DropdownMenuItem(
+                                text = { Text("Modifier") },
+                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                onClick = {
+                                    dismiss()
+                                    viewModel.editor.startEdit(emp)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    dismiss()
+                                    confirmDelete = true
+                                },
+                            )
                         }
                     }
                 },
@@ -208,50 +170,52 @@ fun EmplacementScreen(
         },
     ) { padding ->
         // Null: Room has not answered yet (or the screen is closing).
-        if (emp != null) LazyColumn(
+        if (emp != null) RefreshableBox(
             Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(bottom = 96.dp),
         ) {
-            item(key = "photo") {
-                EmplacementPhoto(
-                    nom = emp.nomEmplacement,
-                    photoUrl = viewModel.photoUrl(emp.photoUrl),
-                    uploading = photoUploading,
-                    connected = connected,
-                    onCamera = { photoTarget = PhotoTarget.SCREEN },
-                    onGallery = pickFromGallery,
-                )
-            }
-            item(key = "info") { EmplacementInfo(emp, zone) }
-            item(key = "objets-title") {
-                Text(
-                    if (objets.isEmpty()) "Contenu" else objetsLabel(objets.size),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
-                        .semantics { heading() },
-                )
-            }
-            if (objets.isEmpty()) {
-                item(key = "empty") {
-                    EmptyEmplacement(onAddHere = { onAddHere(emp.zoneId, emp.id) })
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 96.dp),
+            ) {
+                item(key = "photo") {
+                    EmplacementPhoto(
+                        nom = emp.nomEmplacement,
+                        photoUrl = viewModel.photoUrl(emp.photoUrl),
+                        uploading = photoUploading,
+                        connected = connected,
+                        picker = screenPhoto,
+                    )
                 }
-            }
-            items(objets, key = { it.localId }) { o ->
-                ObjetResultCard(
-                    nom = o.nom, categorie = o.categorie,
-                    zoneNom = zone?.nom, emplacementNom = emp.nomEmplacement,
-                    photoUrl = viewModel.photoUrl(o.photoUrl),
-                    quantite = o.quantite, unite = o.unite, etat = o.etat,
-                    dateExpiration = o.dateExpiration,
-                    // We are in the emplacement: no « Zone › Emplacement »
-                    // on every card, the objet's own photo.
-                    showLocation = false,
-                    onClick = { onObjet(o.localId) },
-                )
+                item(key = "info") { EmplacementInfo(emp, zone) }
+                item(key = "objets-title") {
+                    Text(
+                        if (objets.isEmpty()) "Contenu" else objetsLabel(objets.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+                            .semantics { heading() },
+                    )
+                }
+                if (objets.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyEmplacement(onAddHere = { onAddHere(emp.zoneId, emp.id) })
+                    }
+                }
+                items(objets, key = { it.localId }) { o ->
+                    ObjetResultCard(
+                        nom = o.nom, categorie = o.categorie,
+                        zoneNom = zone?.nom, emplacementNom = emp.nomEmplacement,
+                        photoUrl = viewModel.photoUrl(o.photoUrl),
+                        quantite = o.quantite, unite = o.unite, etat = o.etat,
+                        dateExpiration = o.dateExpiration,
+                        // We are in the emplacement: no « Zone › Emplacement »
+                        // on every card, the objet's own photo.
+                        showLocation = false,
+                        onClick = { onObjet(o.localId) },
+                    )
+                }
             }
         }
     }
@@ -262,8 +226,7 @@ fun EmplacementScreen(
             photoUrl = viewModel.photoUrl(d.photoUrl),
             onNameChange = { name -> viewModel.editor.update { it.copy(nom = name) } },
             onDescriptionChange = { desc -> viewModel.editor.update { it.copy(description = desc) } },
-            onTakePhoto = { photoTarget = PhotoTarget.DIALOG },
-            onGalleryBytes = { bytes -> viewModel.editor.uploadDraftPhoto(bytes) },
+            photoPicker = draftPhoto,
             onRemovePhoto = { viewModel.editor.removeDraftPhoto() },
             onSave = { viewModel.editor.save() },
             connected = connected,
@@ -300,8 +263,7 @@ private fun EmplacementPhoto(
     photoUrl: String?,
     uploading: Boolean,
     connected: Boolean,
-    onCamera: () -> Unit,
-    onGallery: () -> Unit,
+    picker: PhotoPickerState,
 ) {
     val shape = RoundedCornerShape(16.dp)
     val modifier = Modifier
@@ -352,22 +314,13 @@ private fun EmplacementPhoto(
             } else {
                 Icon(Icons.Filled.AddAPhoto, contentDescription = null, modifier = Modifier.size(40.dp))
                 Text(
-                    "Pas encore de photo : elle aide à reconnaître l'endroit d'un coup d'œil.",
+                    "Pas encore de photo : elle aide à reconnaître l'endroit d'un coup d'œil.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onCamera, enabled = connected) {
-                        Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Caméra")
-                    }
-                    Button(onClick = onGallery, enabled = connected) {
-                        Text("Galerie")
-                    }
-                }
+                PhotoSourceButtons(picker, enabled = connected)
                 if (!connected) {
-                    NasRequiredHint("Hors ligne : ajouter une photo a besoin du NAS.")
+                    NasRequiredHint("Hors ligne : ajouter une photo a besoin du NAS.")
                 }
             }
         }
@@ -399,7 +352,6 @@ private fun EmplacementInfo(emp: EmplacementEntity, zone: ZoneEntity?) {
                 Text(
                     place.label,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
                 )
             }
             SiteBadge(zone.site)
@@ -413,24 +365,11 @@ private fun EmplacementInfo(emp: EmplacementEntity, zone: ZoneEntity?) {
 /** Nothing stored here yet: « Rien ici pour l'instant » + « Ajouter ici ». */
 @Composable
 private fun EmptyEmplacement(onAddHere: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    EmptyState(
+        icon = Icons.Filled.Inventory2,
+        title = "Rien ici pour l'instant",
+        message = "Ajoutez ce qui est rangé ici : vous le retrouverez ensuite d'un mot.",
     ) {
-        Icon(
-            Icons.Filled.Inventory2,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-        )
-        Text(
-            "Rien ici pour l'instant",
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
         Button(onClick = onAddHere) {
             Icon(Icons.Filled.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))

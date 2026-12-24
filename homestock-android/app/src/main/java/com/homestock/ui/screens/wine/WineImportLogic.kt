@@ -45,7 +45,7 @@ object WineImportLogic {
             !priceText.isNullOrBlank() -> priceText.trim()
             else -> return null
         }
-        return "Prix d'achat : $shown"
+        return "Prix d'achat : $shown"
     }
 
     /**

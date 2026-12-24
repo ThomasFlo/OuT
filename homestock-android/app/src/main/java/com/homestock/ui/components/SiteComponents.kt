@@ -37,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.homestock.data.local.ZoneEntity
@@ -93,7 +92,7 @@ fun SitePicker(
     // Free-text mode: opened by "Autre lieu…", or when the value is new.
     var typing by remember { mutableStateOf(!isKnown) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Lieu", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text("Lieu", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
                 selected = current == null && !typing,
@@ -178,9 +177,8 @@ fun ZoneSiteDropdown(
                         text = {
                             Text(
                                 Sites.label(site),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
                             )
                         },
                         leadingIcon = {

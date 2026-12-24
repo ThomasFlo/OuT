@@ -60,13 +60,13 @@ private val PAGES = listOf(
         "Rangez",
         "Décrivez votre maison en zones (garage, cuisine…) et en emplacements " +
             "(étagère, tiroir…), puis ajoutez vos objets avec une photo. " +
-            "Photographiez aussi l'emplacement : vous le reconnaîtrez du premier coup d'œil.",
+            "Photographiez aussi l'emplacement : vous le reconnaîtrez du premier coup d'œil.",
     ),
     IntroPage(
         Icons.Filled.Mic,
         "Retrouvez",
-        "Cherchez un objet par son nom, ou touchez « Où est… ? » et demandez " +
-            "simplement : « Où est le tournevis ? ». oùT vous répond à voix haute " +
+        "Cherchez un objet par son nom, ou touchez « Où est… ? » et demandez " +
+            "simplement : « Où est le tournevis ? ». oùT vous répond à voix haute " +
             "et ouvre sa fiche.",
     ),
     IntroPage(
@@ -74,7 +74,7 @@ private val PAGES = listOf(
         "Votre cave",
         "Suivez vos bouteilles, même celles gardées chez vos parents. " +
             "Importez-en plusieurs d'un coup depuis une photo de l'étagère, " +
-            "et « Déboucher » tient le compte à jour.",
+            "et « Déboucher » tient le compte à jour.",
     ),
 )
 
@@ -159,8 +159,8 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                     Icon(Icons.Filled.PushPin, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (pinRequested) "Raccourci « Où est… ? » demandé"
-                        else "Épingler « Où est… ? » sur l'écran d'accueil",
+                        if (pinRequested) "Raccourci « Où est… ? » demandé"
+                        else "Épingler « Où est… ? » sur l'écran d'accueil",
                         textAlign = TextAlign.Center,
                     )
                 }

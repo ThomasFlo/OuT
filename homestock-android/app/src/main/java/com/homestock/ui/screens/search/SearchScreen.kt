@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -55,10 +57,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,9 +67,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.data.local.ZoneEntity
 import com.homestock.domain.model.SearchResult
+import com.homestock.ui.components.AppTopBar
+import com.homestock.ui.components.EmptyState
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.MicButton
 import com.homestock.ui.components.ObjetResultCard
+import com.homestock.ui.components.RefreshableBox
 import com.homestock.ui.components.SectionHeader
 import com.homestock.ui.components.SyncBanner
 import com.homestock.ui.components.ZoneIcons
@@ -118,6 +121,7 @@ fun SearchScreen(
     val debugMode by viewModel.debugMode.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
     val uiMessages = LocalUiMessages.current
+    val syncRefresh = LocalSyncStatus.current.refresh
     // Not saveable: after a rotation the panel is simply closed.
     var voicePanelOpen by remember { mutableStateOf(false) }
 
@@ -150,7 +154,20 @@ fun SearchScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            HomeHeader(onAdd = onAdd)
+            AppTopBar(
+                title = stringResource(com.homestock.R.string.app_name),
+                actions = {
+                    FilledTonalButton(onClick = onAdd, modifier = Modifier.padding(end = 8.dp)) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonDefaults.IconSize),
+                        )
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Text("Ajouter")
+                    }
+                },
+            )
             SyncBanner(LocalSyncStatus.current)
 
             // Search field with clear + mic (the mic here keeps the
@@ -195,27 +212,37 @@ fun SearchScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            if (query.isNotBlank()) {
-                SearchResults(
-                    query = query,
-                    searching = searching,
-                    results = results,
-                    viewModel = viewModel,
-                    onObjet = onObjet,
-                    onAddNamed = onAddNamed,
-                    debugMode = debugMode,
-                )
-            } else {
-                Dashboard(
-                    zones = zones,
-                    recentlyViewed = recentlyViewed,
-                    recent = recent,
-                    expiring = expiring,
-                    viewModel = viewModel,
-                    onObjet = onObjet,
-                    onZone = onZone,
-                    onAllZones = onAllZones,
-                )
+            // Pull down: sync with the NAS, then search again (fresh results).
+            RefreshableBox(
+                Modifier.fillMaxSize(),
+                onRefresh = {
+                    syncRefresh()
+                    if (viewModel.query.value.isNotBlank()) viewModel.search()
+                },
+            ) {
+                if (query.isNotBlank()) {
+                    SearchResults(
+                        query = query,
+                        searching = searching,
+                        results = results,
+                        viewModel = viewModel,
+                        onObjet = onObjet,
+                        onAddNamed = onAddNamed,
+                        debugMode = debugMode,
+                    )
+                } else {
+                    Dashboard(
+                        zones = zones,
+                        recentlyViewed = recentlyViewed,
+                        recent = recent,
+                        expiring = expiring,
+                        viewModel = viewModel,
+                        onObjet = onObjet,
+                        onZone = onZone,
+                        onAllZones = onAllZones,
+                        onAdd = onAdd,
+                    )
+                }
             }
         }
 
@@ -225,13 +252,7 @@ fun SearchScreen(
             icon = {
                 Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(28.dp))
             },
-            text = {
-                Text(
-                    "Où est… ?",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            },
+            text = { Text("Où est… ?", style = MaterialTheme.typography.titleLarge) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(16.dp)
@@ -248,37 +269,9 @@ fun SearchScreen(
             },
             onDismiss = { voicePanelOpen = false },
             onPermissionDenied = {
-                uiMessages.showWithSettingsAction("Autorisez le micro pour demander « Où est… ? ».")
+                uiMessages.showWithSettingsAction("Autorisez le micro pour demander « Où est… ? ».")
             },
         )
-    }
-}
-
-/** « oùT » and the « + Ajouter » action (top right). */
-@Composable
-private fun HomeHeader(onAdd: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(com.homestock.R.string.app_name),
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier
-                .weight(1f)
-                .semantics { heading() },
-        )
-        FilledTonalButton(onClick = onAdd) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = null,
-                modifier = Modifier.size(ButtonDefaults.IconSize),
-            )
-            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-            Text("Ajouter")
-        }
     }
 }
 
@@ -299,30 +292,29 @@ private fun SearchResults(
         return
     }
     if (results.isEmpty()) {
-        // Nothing here yet: one tap to add it, name already typed.
+        // Nothing here yet: one tap to add it, name already typed. In a
+        // scrollable column, so the pull-to-refresh works here too.
         val name = viewModel.nameForAdd(query)
         Column(
             Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
         ) {
-            Text(
-                "Aucun objet trouvé pour « ${query.trim()} ».",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            if (name.isNotBlank()) {
-                Button(onClick = { onAddNamed(name) }) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "Ajouter « $name »",
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            EmptyState(
+                icon = Icons.Filled.SearchOff,
+                title = "Aucun objet trouvé",
+                message = "Rien ne correspond à « ${query.trim()} ».",
+            ) {
+                if (name.isNotBlank()) {
+                    Button(onClick = { onAddNamed(name) }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Ajouter « $name »",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -363,6 +355,7 @@ private fun Dashboard(
     onObjet: (Long) -> Unit,
     onZone: (Long) -> Unit,
     onAllZones: () -> Unit,
+    onAdd: () -> Unit,
 ) {
     var expiringOpen by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = FabClearance) {
@@ -391,7 +384,7 @@ private fun Dashboard(
             items(recent) { r -> DashboardCard(r, viewModel, onObjet) }
         }
         if (recentlyViewed.isEmpty() && recent.isEmpty()) {
-            item { EmptyHomeHint() }
+            item { EmptyHomeHint(onAdd = onAdd) }
         }
     }
 }
@@ -474,8 +467,7 @@ private fun ExpiringEntry(count: Int, expanded: Boolean, onToggle: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Text(
                 label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
             Icon(
@@ -489,17 +481,19 @@ private fun ExpiringEntry(count: Int, expanded: Boolean, onToggle: () -> Unit) {
 
 /** First steps, while there is nothing recent to show. */
 @Composable
-private fun EmptyHomeHint() {
-    Text(
-        "Ajoutez vos objets avec « Ajouter », puis retrouvez-les en touchant « Où est… ? » " +
+private fun EmptyHomeHint(onAdd: () -> Unit) {
+    EmptyState(
+        icon = Icons.Filled.Search,
+        title = "Rien de récent pour l'instant",
+        message = "Ajoutez vos objets, puis retrouvez-les en touchant « Où est… ? » " +
             "et en disant simplement leur nom.",
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 24.dp),
-    )
+    ) {
+        Button(onClick = onAdd) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Ajouter un objet")
+        }
+    }
 }
 
 /** A located objet of the home screen: name, then "Zone › Emplacement" (+ site). */

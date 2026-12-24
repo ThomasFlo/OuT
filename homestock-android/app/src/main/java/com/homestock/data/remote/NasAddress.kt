@@ -24,7 +24,7 @@ data class NasAddress(val host: String, val port: Int) {
         val DEFAULT = NasAddress(DEFAULT_HOST, DEFAULT_PORT)
 
         const val INVALID_MESSAGE =
-            "Adresse du NAS invalide. Exemple : 192.168.1.3 et port 8080 (1 à 65535)."
+            "Adresse du NAS invalide. Exemple : 192.168.1.3 et port 8080 (1 à 65535)."
 
         /**
          * Parses [input] (host, optionally with scheme/port/path). [defaultPort]

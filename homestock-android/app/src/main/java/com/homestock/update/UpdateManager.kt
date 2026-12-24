@@ -99,7 +99,7 @@ class UpdateManager @Inject constructor(
         if (expected.isNullOrEmpty() || !SHA256_HEX.matches(expected)) {
             throw SecurityException(
                 "Le serveur n'a pas publié d'empreinte SHA-256 valide pour cette " +
-                    "mise à jour : installation refusée par sécurité. Republie l'APK " +
+                    "mise à jour : installation refusée par sécurité. Republiez l'APK " +
                     "sur le NAS (le script de publication calcule l'empreinte).",
             )
         }
@@ -180,14 +180,14 @@ class UpdateManager @Inject constructor(
     private fun verifyArchive(apk: File) {
         try {
             if (!apk.isFile) {
-                throw SecurityException("Fichier de mise à jour introuvable : relance le téléchargement.")
+                throw SecurityException("Fichier de mise à jour introuvable : relancez le téléchargement.")
             }
             val pm = context.packageManager
             val archive = archivePackageInfo(pm, apk)
                 ?: throw SecurityException("Le fichier téléchargé n'est pas un APK Android valide.")
             if (archive.packageName != context.packageName) {
                 throw SecurityException(
-                    "L'APK téléchargé est une autre application (${archive.packageName}) : " +
+                    "L'APK téléchargé est une autre application (${archive.packageName}) : " +
                         "installation refusée.",
                 )
             }
@@ -202,7 +202,7 @@ class UpdateManager @Inject constructor(
                 ?: throw SecurityException("Impossible de lire la signature de l'application installée.")
             val archiveSigners = currentSigners(archive)
                 ?: throw SecurityException(
-                    "L'APK téléchargé n'est pas signé (ou sa signature est illisible) : " +
+                    "L'APK téléchargé n'est pas signé (ou sa signature est illisible) : " +
                         "installation refusée.",
                 )
             val sameKey = archiveSigners == installedSigners ||

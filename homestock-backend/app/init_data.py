@@ -4,30 +4,38 @@ from sqlalchemy.orm import Session
 
 from . import models
 
+# Palette shared with the Android zone editor (ZoneIcons.ZONE_COLORS):
+# bleu #4A90D9 (the default for a new zone), bleu-vert #00897B, vert #43A047,
+# olive #9E9D24, jaune #F9A825, orange #FB8C00, rouge #E53935, rose #D81B60,
+# violet #8E24AA, indigo #3949AB, marron #6D4C41, gris-bleu #546E7A.
+# Each default zone gets its own colour (the first 12 use the whole palette,
+# repeats are kept far apart) so they can be told apart at a glance. Only used
+# to seed a NEW install (seed_zones does nothing once a zone exists): existing
+# zones keep their colours.
 DEFAULT_ZONES = [
     # Intérieur — Maison (15)
     ("Entrée", "door-front", "#4A90D9"),
-    ("Couloir", "horizontal-rule", "#4A90D9"),
-    ("Salon", "weekend", "#4A90D9"),
-    ("Salle à manger", "dining", "#4A90D9"),
-    ("Cuisine", "kitchen", "#4A90D9"),
-    ("Cellier / Arrière-cuisine", "shelves", "#4A90D9"),
-    ("Chambre principale", "bed", "#4A90D9"),
-    ("Chambre 2", "bed", "#4A90D9"),
-    ("Chambre 3", "bed", "#4A90D9"),
-    ("Salle de bain principale", "bathtub", "#4A90D9"),
-    ("Salle de bain 2 / WC", "wc", "#4A90D9"),
-    ("Bureau", "desk", "#4A90D9"),
-    ("Grenier", "roofing", "#4A90D9"),
-    ("Cave", "cellar", "#4A90D9"),
-    ("Buanderie", "local-laundry-service", "#4A90D9"),
+    ("Couloir", "horizontal-rule", "#546E7A"),
+    ("Salon", "weekend", "#FB8C00"),
+    ("Salle à manger", "dining", "#E53935"),
+    ("Cuisine", "kitchen", "#F9A825"),
+    ("Cellier / Arrière-cuisine", "shelves", "#9E9D24"),
+    ("Chambre principale", "bed", "#8E24AA"),
+    ("Chambre 2", "bed", "#3949AB"),
+    ("Chambre 3", "bed", "#D81B60"),
+    ("Salle de bain principale", "bathtub", "#00897B"),
+    ("Salle de bain 2 / WC", "wc", "#43A047"),
+    ("Bureau", "desk", "#6D4C41"),
+    ("Grenier", "roofing", "#546E7A"),
+    ("Cave", "cellar", "#E53935"),
+    ("Buanderie", "local-laundry-service", "#00897B"),
     # Extérieur (6)
-    ("Abri 1", "warehouse", "#00897B"),
-    ("Abri 2", "warehouse", "#00897B"),
-    ("Abri 3", "warehouse", "#00897B"),
-    ("Abri 4", "warehouse", "#00897B"),
-    ("Terrasse", "deck", "#00897B"),
-    ("Coin barbecue", "outdoor-grill", "#00897B"),
+    ("Abri 1", "warehouse", "#43A047"),
+    ("Abri 2", "warehouse", "#6D4C41"),
+    ("Abri 3", "warehouse", "#9E9D24"),
+    ("Abri 4", "warehouse", "#3949AB"),
+    ("Terrasse", "deck", "#F9A825"),
+    ("Coin barbecue", "outdoor-grill", "#FB8C00"),
 ]
 
 DEFAULT_CATEGORIES = [

@@ -48,7 +48,7 @@ class HostSelectionInterceptor : Interceptor {
         } catch (e: IllegalArgumentException) {
             throw IOException(
                 "Adresse du NAS invalide (${t.host}:${t.port}). " +
-                    "Corrige-la dans Paramètres → Serveur NAS.",
+                    "Corrigez-la dans Réglages → Avancé → Serveur NAS.",
                 e,
             )
         }

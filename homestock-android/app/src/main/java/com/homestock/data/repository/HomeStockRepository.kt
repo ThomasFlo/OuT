@@ -463,7 +463,7 @@ class HomeStockRepository @Inject constructor(
         val base = "Enregistré sur ce téléphone, mais pas encore sur le NAS"
         return if (e is HttpException) {
             val detail = apiErrorMessage(e) ?: "HTTP ${e.code()}"
-            "$base : le serveur a refusé ($detail). " +
+            "$base : le serveur a refusé ($detail). " +
                 "L'envoi sera retenté à chaque synchronisation."
         } else {
             "$base (NAS injoignable). " +
@@ -533,21 +533,44 @@ class HomeStockRepository @Inject constructor(
     }
 
     suspend fun updateZone(zone: ZoneEntity) {
-        api.updateZone(
-            zone.id,
-            ZoneRequest(
-                nom = zone.nom,
-                icone = zone.icone,
-                couleur = zone.couleur,
-                actif = zone.actif,
-                ordre = zone.ordre,
-                // "" (never null, which Gson would drop) so that a zone moved
-                // back home is cleared on the server.
-                site = zone.site?.trim().orEmpty(),
-            ),
-        )
+        api.updateZone(zone.id, zone.toRequest())
         refreshAll()
     }
+
+    /**
+     * « Couleurs distinctes automatiques » (an explicit user action in
+     * Maison): gives each zone of [colors] (id → hex) its new colour through
+     * the same PUT /zones/{id} as [updateZone], every other field unchanged,
+     * then refreshes once. A zone whose colour is no longer [onlyIfColor]
+     * (changed meanwhile, e.g. on the other phone) is left alone. Returns
+     * how many zones were recoloured; a failure stops there (the zones
+     * already done keep their new colour) and is rethrown.
+     */
+    suspend fun updateZoneColors(colors: Map<Long, String>, onlyIfColor: String): Int {
+        var done = 0
+        try {
+            for ((id, couleur) in colors) {
+                val zone = zoneDao.getById(id) ?: continue
+                if (!zone.couleur.equals(onlyIfColor, ignoreCase = true)) continue
+                api.updateZone(id, zone.copy(couleur = couleur).toRequest())
+                done++
+            }
+        } finally {
+            if (done > 0) runCatching { refreshAll() }
+        }
+        return done
+    }
+
+    private fun ZoneEntity.toRequest() = ZoneRequest(
+        nom = nom,
+        icone = icone,
+        couleur = couleur,
+        actif = actif,
+        ordre = ordre,
+        // "" (never null, which Gson would drop) so that a zone moved
+        // back home is cleared on the server.
+        site = site?.trim().orEmpty(),
+    )
 
     suspend fun deleteZone(id: Long) {
         api.deleteZone(id)
@@ -743,7 +766,7 @@ class HomeStockRepository @Inject constructor(
             ?.addQueryParameter("tier", tier)
             ?.build()
         if (url == null) {
-            send(WineEnrichEvent.Failed("Adresse du NAS invalide : vérifie Paramètres → Serveur NAS."))
+            send(WineEnrichEvent.Failed("Adresse du NAS invalide : vérifiez Réglages → Avancé → Serveur NAS."))
             return@channelFlow
         }
         val request = Request.Builder()

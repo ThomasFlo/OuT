@@ -45,7 +45,7 @@ class UndoableActions @Inject constructor(
         val decision = CompletableDeferred<Boolean>()
         messages.show(
             UiMessage(
-                text = "« $nom » supprimé",
+                text = "« $nom » supprimé",
                 actionLabel = "Annuler",
                 durationMillis = UNDO_WINDOW_MS,
                 onAction = { decision.complete(true) },
@@ -86,7 +86,7 @@ class UndoableActions @Inject constructor(
         } catch (e: Exception) {
             repository.unhideObjet(localId)
             messages.show(
-                "Suppression de « $nom » impossible : " +
+                "Suppression de « $nom » impossible : " +
                     (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                 long = true,
             )
@@ -109,7 +109,7 @@ class UndoableActions @Inject constructor(
             throw e
         } catch (e: Exception) {
             messages.show(
-                "Impossible de déboucher : " +
+                "Impossible de déboucher : " +
                     (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                 long = true,
             )
@@ -118,7 +118,7 @@ class UndoableActions @Inject constructor(
         val shownAt = System.currentTimeMillis()
         messages.show(
             UiMessage(
-                text = "Bouteille débouchée — santé !",
+                text = "Bouteille débouchée — santé !",
                 actionLabel = "Annuler",
                 durationMillis = UNDO_WINDOW_MS,
                 onAction = { scope.launch { restoreBottle(serverId, remaining, onUndone) } },
@@ -133,7 +133,7 @@ class UndoableActions @Inject constructor(
         try {
             val row = repository.getObjetByServerId(serverId)
             if (row == null) {
-                messages.show("Annulation impossible : bouteille introuvable.")
+                messages.show("Annulation impossible : bouteille introuvable.")
                 return
             }
             // The NAS's answer is the truth; the local row may not have been
@@ -150,7 +150,7 @@ class UndoableActions @Inject constructor(
             throw e
         } catch (e: Exception) {
             messages.show(
-                "Annulation impossible : " +
+                "Annulation impossible : " +
                     (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                 long = true,
             )
@@ -178,7 +178,7 @@ class UndoableActions @Inject constructor(
                 null
             }
             if (row == null || row.pendingDelete) {
-                messages.show("Déplacement impossible : objet introuvable.")
+                messages.show("Déplacement impossible : objet introuvable.")
                 return@launch
             }
             val from = row.emplacementId
@@ -193,7 +193,7 @@ class UndoableActions @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 messages.show(
-                    "Déplacement impossible : " +
+                    "Déplacement impossible : " +
                         (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                     long = true,
                 )
@@ -217,7 +217,7 @@ class UndoableActions @Inject constructor(
         try {
             val row = repository.getObjet(localId)
             if (row == null || row.pendingDelete) {
-                messages.show("Annulation impossible : objet introuvable.")
+                messages.show("Annulation impossible : objet introuvable.")
                 return
             }
             // Moved again since (other phone, second move): leave it there.
@@ -232,7 +232,7 @@ class UndoableActions @Inject constructor(
             throw e
         } catch (e: Exception) {
             messages.show(
-                "Annulation impossible : " +
+                "Annulation impossible : " +
                     (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                 long = true,
             )

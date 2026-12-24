@@ -29,10 +29,12 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,18 +59,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.homestock.data.local.ZoneEntity
 import com.homestock.domain.model.Sites
+import com.homestock.ui.components.AppTopBar
+import com.homestock.ui.components.EmptyState
 import com.homestock.ui.components.ExpandableSectionHeader
 import com.homestock.ui.components.LocalSyncStatus
+import com.homestock.ui.components.OverflowMenu
+import com.homestock.ui.components.RefreshableBox
 import com.homestock.ui.components.ReorderableColumn
 import com.homestock.ui.components.SyncBanner
 import com.homestock.ui.components.ZoneDot
+import com.homestock.ui.components.distinctZoneColors
+import com.homestock.ui.components.zoneColorLabel
 
 /**
  * « Maison » tab: the zones grouped by house (« Chez nous » first, then
@@ -104,7 +112,33 @@ fun ZonesScreen(
     val knownSites = Sites.others(all.map { it.zone.site })
     val loadedEmpty = zones != null && all.isEmpty()
 
+    val colorPlan = remember(all) { distinctZoneColors(all.map { it.zone }) }
+    var confirmColors by rememberSaveable { mutableStateOf(false) }
+
     Scaffold(
+        topBar = {
+            MaisonTopBar(
+                reordering = reordering,
+                canReorder = all.size > 1,
+                onReorder = {
+                    if (connected) {
+                        reorderIds = all.map { it.zone.id }
+                        reordering = true
+                    } else {
+                        viewModel.notify("Hors ligne : réorganiser les zones a besoin du NAS.")
+                    }
+                },
+                onDone = { reordering = false },
+                canColor = colorPlan.isNotEmpty(),
+                onDistinctColors = {
+                    if (connected) {
+                        confirmColors = true
+                    } else {
+                        viewModel.notify("Hors ligne : changer les couleurs a besoin du NAS.")
+                    }
+                },
+            )
+        },
         floatingActionButton = {
             if (!reordering && !loadedEmpty) {
                 ExtendedFloatingActionButton(
@@ -120,19 +154,6 @@ fun ZonesScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            MaisonHeader(
-                reordering = reordering,
-                canReorder = all.size > 1,
-                onReorder = {
-                    if (connected) {
-                        reorderIds = all.map { it.zone.id }
-                        reordering = true
-                    } else {
-                        viewModel.notify("Hors ligne : réorganiser les zones a besoin du NAS.")
-                    }
-                },
-                onDone = { reordering = false },
-            )
             SyncBanner(LocalSyncStatus.current)
 
             if (reordering) {
@@ -148,104 +169,118 @@ fun ZonesScreen(
                         }
                     },
                 )
-            } else LazyColumn(
-                Modifier.fillMaxSize(),
-                // Room for the FAB under the last zone.
-                contentPadding = PaddingValues(bottom = 96.dp),
-            ) {
-                item(key = "categories") {
-                    OutlinedButton(
-                        onClick = onCategories,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Filled.Category, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Parcourir par catégorie")
-                    }
-                }
-                if (loadedEmpty) {
-                    item(key = "empty") { EmptyZones(onCreate = { creating = true }) }
-                } else if (zones != null && active.isEmpty()) {
-                    item(key = "all-hidden") {
-                        Text(
-                            "Toutes les zones sont masquées. Réaffichez-en une ci-dessous.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
+            } else RefreshableBox(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    // Room for the FAB under the last zone.
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                ) {
+                    item(key = "categories") {
+                        OutlinedButton(
+                            onClick = onCategories,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
-                        )
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Filled.Category, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Parcourir par catégorie")
+                        }
                     }
-                }
-
-                // « Chez nous » first, then each other house; no header while
-                // every zone is at home.
-                val groups = Sites.group(active) { it.zone.site }
-                val showHeaders = groups.any { it.first != null }
-                groups.forEach { (site, siteZones) ->
-                    if (showHeaders) {
-                        item(key = "site-${site.orEmpty()}") { SiteHeader(site) }
-                    }
-                    items(siteZones, key = { it.zone.id }) { summary ->
-                        ZoneRow(
-                            summary = summary,
-                            onClick = { onZone(summary.zone.id) },
-                            onEdit = { editingId = summary.zone.id },
-                            onToggleActive = {
-                                if (connected) {
-                                    viewModel.setActive(summary.zone, actif = false)
-                                } else {
-                                    viewModel.notify("Hors ligne : masquer une zone a besoin du NAS.")
-                                }
-                            },
-                            onDelete = { deletingId = summary.zone.id },
-                        )
-                    }
-                }
-
-                // Hidden zones (« actif » off): out of the lists and pickers,
-                // still here so they can be shown again or deleted.
-                if (hidden.isNotEmpty()) {
-                    item(key = "hidden-header") {
-                        ExpandableSectionHeader(
-                            title = "Zones masquées (${hidden.size})",
-                            expanded = hiddenOpen,
-                            onToggle = { hiddenOpen = !hiddenOpen },
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                    if (hiddenOpen) {
-                        item(key = "hidden-help") {
+                    if (loadedEmpty) {
+                        item(key = "empty") { EmptyZones(onCreate = { creating = true }) }
+                    } else if (zones != null && active.isEmpty()) {
+                        item(key = "all-hidden") {
                             Text(
-                                "Une zone masquée n'apparaît plus dans les listes ni dans « Où ? ». " +
-                                    "Son contenu est conservé.",
-                                style = MaterialTheme.typography.bodySmall,
+                                "Toutes les zones sont masquées. Réaffichez-en une ci-dessous.",
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
                             )
                         }
-                        items(hidden, key = { it.zone.id }) { summary ->
+                    }
+
+                    // « Chez nous » first, then each other house; no header while
+                    // every zone is at home.
+                    val groups = Sites.group(active) { it.zone.site }
+                    val showHeaders = groups.any { it.first != null }
+                    groups.forEach { (site, siteZones) ->
+                        if (showHeaders) {
+                            item(key = "site-${site.orEmpty()}") { SiteHeader(site) }
+                        }
+                        items(siteZones, key = { it.zone.id }) { summary ->
                             ZoneRow(
                                 summary = summary,
                                 onClick = { onZone(summary.zone.id) },
                                 onEdit = { editingId = summary.zone.id },
                                 onToggleActive = {
                                     if (connected) {
-                                        viewModel.setActive(summary.zone, actif = true)
+                                        viewModel.setActive(summary.zone, actif = false)
                                     } else {
-                                        viewModel.notify("Hors ligne : réafficher une zone a besoin du NAS.")
+                                        viewModel.notify("Hors ligne : masquer une zone a besoin du NAS.")
                                     }
                                 },
                                 onDelete = { deletingId = summary.zone.id },
                             )
                         }
                     }
+
+                    // Hidden zones (« actif » off): out of the lists and pickers,
+                    // still here so they can be shown again or deleted.
+                    if (hidden.isNotEmpty()) {
+                        item(key = "hidden-header") {
+                            ExpandableSectionHeader(
+                                title = "Zones masquées (${hidden.size})",
+                                expanded = hiddenOpen,
+                                onToggle = { hiddenOpen = !hiddenOpen },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                        if (hiddenOpen) {
+                            item(key = "hidden-help") {
+                                Text(
+                                    "Une zone masquée n'apparaît plus dans les listes ni dans « Où ? ». " +
+                                        "Son contenu est conservé.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                            items(hidden, key = { it.zone.id }) { summary ->
+                                ZoneRow(
+                                    summary = summary,
+                                    onClick = { onZone(summary.zone.id) },
+                                    onEdit = { editingId = summary.zone.id },
+                                    onToggleActive = {
+                                        if (connected) {
+                                            viewModel.setActive(summary.zone, actif = true)
+                                        } else {
+                                            viewModel.notify("Hors ligne : réafficher une zone a besoin du NAS.")
+                                        }
+                                    },
+                                    onDelete = { deletingId = summary.zone.id },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (confirmColors && colorPlan.isNotEmpty()) {
+        DistinctColorsDialog(
+            plan = colorPlan,
+            busy = saving,
+            onConfirm = {
+                viewModel.applyDistinctColors(colorPlan)
+                confirmColors = false
+            },
+            onDismiss = { confirmColors = false },
+        )
     }
 
     if (creating) {
@@ -299,42 +334,119 @@ fun ZonesScreen(
     }
 }
 
-/** « Maison » (or « Réorganiser ») with the mode's action on the right. */
+/**
+ * « Maison » (or « Réorganiser ») with the mode's action on the right:
+ * « Réorganiser » + ⋮ (« Couleurs distinctes automatiques »), or « Terminé ».
+ */
 @Composable
-private fun MaisonHeader(
+private fun MaisonTopBar(
     reordering: Boolean,
     canReorder: Boolean,
     onReorder: () -> Unit,
     onDone: () -> Unit,
+    canColor: Boolean,
+    onDistinctColors: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 68.dp)
-            .padding(start = 16.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (reordering) "Réorganiser" else "Maison",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier
-                .weight(1f)
-                .semantics { heading() },
-        )
-        if (reordering) {
-            Button(onClick = onDone) {
-                Icon(Icons.Filled.Done, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Terminé")
+    AppTopBar(
+        title = if (reordering) "Réorganiser" else "Maison",
+        actions = {
+            if (reordering) {
+                Button(onClick = onDone, modifier = Modifier.padding(end = 8.dp)) {
+                    Icon(Icons.Filled.Done, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Terminé")
+                }
+            } else {
+                if (canReorder) {
+                    TextButton(onClick = onReorder) {
+                        Icon(Icons.Filled.SwapVert, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Réorganiser")
+                    }
+                }
+                OverflowMenu { dismiss ->
+                    DropdownMenuItem(
+                        text = {
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                Text("Couleurs distinctes automatiques")
+                                Text(
+                                    if (canColor) "Pour les zones encore en bleu par défaut"
+                                    else "Chaque zone a déjà sa couleur",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+                        enabled = canColor,
+                        onClick = {
+                            dismiss()
+                            onDistinctColors()
+                        },
+                    )
+                }
             }
-        } else if (canReorder) {
-            TextButton(onClick = onReorder) {
-                Icon(Icons.Filled.SwapVert, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Réorganiser")
+        },
+    )
+}
+
+/**
+ * Confirms « Couleurs distinctes automatiques »: which zones change and
+ * their new colour. Only zones still on the default blue are listed; the
+ * colours the user chose never change.
+ */
+@Composable
+private fun DistinctColorsDialog(
+    plan: List<Pair<ZoneEntity, String>>,
+    busy: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Palette, contentDescription = null) },
+        title = { Text("Couleurs distinctes automatiques ?") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (plan.size == 1) {
+                        "1 zone encore en bleu par défaut va recevoir sa propre couleur. " +
+                            "Les couleurs que vous avez choisies ne changent pas."
+                    } else {
+                        "${plan.size} zones encore en bleu par défaut vont recevoir chacune " +
+                            "leur couleur. Les couleurs que vous avez choisies ne changent pas."
+                    },
+                )
+                plan.forEach { (zone, couleur) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics(mergeDescendants = true) {},
+                    ) {
+                        ZoneDot(couleur, zone.icone, size = 28.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            zone.nom,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            zoneColorLabel(couleur),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
-        }
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = !busy) { Text("Appliquer") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annuler") }
+        },
+    )
 }
 
 /** "Chez nous" / "Chez mes parents" section title, announced as a heading. */
@@ -357,7 +469,6 @@ private fun SiteHeader(site: String?) {
         Text(
             Sites.label(site),
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -484,7 +595,7 @@ private fun ReorderZonesList(
     ) {
         Text(
             "Maintenez l'icône ⋮⋮ puis faites glisser la zone à sa place " +
-                "(avec TalkBack : actions « Monter » / « Descendre »).",
+                "(avec TalkBack : actions « Monter » / « Descendre »).",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -554,30 +665,11 @@ private fun ReorderRow(summary: ZoneSummary, dragHandle: Modifier) {
 /** No zone yet: what a zone is, and the one button to create the first. */
 @Composable
 private fun EmptyZones(onCreate: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    EmptyState(
+        icon = Icons.Filled.Inventory2,
+        title = "Aucune zone pour l'instant",
+        message = "Une zone, c'est une pièce ou un coin de la maison : Garage, Cuisine, Cave…",
     ) {
-        Icon(
-            Icons.Filled.Inventory2,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(48.dp),
-        )
-        Text(
-            "Aucune zone pour l'instant",
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            "Une zone, c'est une pièce ou un coin de la maison : Garage, Cuisine, Cave…",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
         Button(onClick = onCreate) {
             Icon(Icons.Filled.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))

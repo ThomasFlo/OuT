@@ -9,6 +9,7 @@ import com.homestock.data.local.ZoneEntity
 import com.homestock.data.remote.apiErrorMessage
 import com.homestock.data.repository.HomeStockRepository
 import com.homestock.domain.model.Sites
+import com.homestock.ui.components.DEFAULT_ZONE_COLOR
 import com.homestock.ui.feedback.UiMessages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -68,12 +69,12 @@ class ZonesViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 repository.createZone(clean, icone, couleur, Sites.normalize(site))
-                messages.show("Zone « $clean » créée")
+                messages.show("Zone « $clean » créée")
                 onDone()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Échec : ${errorText(e)}", long = true)
+                messages.show("Échec : ${errorText(e)}", long = true)
             } finally {
                 _saving.value = false
             }
@@ -101,7 +102,7 @@ class ZonesViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Échec : ${errorText(e)}", long = true)
+                messages.show("Échec : ${errorText(e)}", long = true)
             } finally {
                 _saving.value = false
             }
@@ -113,11 +114,11 @@ class ZonesViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 repository.updateZone(zone.copy(actif = actif))
-                messages.show(if (actif) "« ${zone.nom} » réaffichée" else "« ${zone.nom} » masquée")
+                messages.show(if (actif) "« ${zone.nom} » réaffichée" else "« ${zone.nom} » masquée")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Échec : ${errorText(e)}", long = true)
+                messages.show("Échec : ${errorText(e)}", long = true)
             }
         }
     }
@@ -127,11 +128,11 @@ class ZonesViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 repository.deleteZone(zone.id)
-                messages.show("Zone « ${zone.nom} » supprimée")
+                messages.show("Zone « ${zone.nom} » supprimée")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Suppression refusée : ${errorText(e)}", long = true)
+                messages.show("Suppression refusée : ${errorText(e)}", long = true)
             }
         }
     }
@@ -148,7 +149,37 @@ class ZonesViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Migration échouée : ${errorText(e)}", long = true)
+                messages.show("Migration échouée : ${errorText(e)}", long = true)
+            }
+        }
+    }
+
+    /**
+     * « Couleurs distinctes automatiques », once confirmed: [plan] comes
+     * from distinctZoneColors (zones still on the default blue only).
+     */
+    fun applyDistinctColors(plan: List<Pair<ZoneEntity, String>>) {
+        if (plan.isEmpty() || _saving.value) return
+        _saving.value = true
+        viewModelScope.launch {
+            try {
+                val done = repository.updateZoneColors(
+                    plan.associate { (zone, couleur) -> zone.id to couleur },
+                    onlyIfColor = DEFAULT_ZONE_COLOR,
+                )
+                messages.show(
+                    when (done) {
+                        0 -> "Aucune zone à recolorer"
+                        1 -> "1 zone a changé de couleur"
+                        else -> "$done zones ont changé de couleur"
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.show("Échec : ${errorText(e)}", long = true)
+            } finally {
+                _saving.value = false
             }
         }
     }
@@ -163,7 +194,7 @@ class ZonesViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Réorganisation échouée : ${errorText(e)}", long = true)
+                messages.show("Réorganisation échouée : ${errorText(e)}", long = true)
             }
         }
     }

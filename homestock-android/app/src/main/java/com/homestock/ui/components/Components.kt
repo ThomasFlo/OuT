@@ -58,7 +58,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.homestock.domain.model.Sites
@@ -90,6 +89,12 @@ data class SyncStatus(
      * delay.
      */
     val bannerDue: Boolean = false,
+    /**
+     * Pull-to-refresh ([RefreshableBox]): pushes the pending changes, pulls
+     * everything from the NAS, and returns once done (an error is said in
+     * the snackbar).
+     */
+    val refresh: suspend () -> Unit = {},
 ) {
     val hasProblem: Boolean get() = !connected || pendingCount > 0
 }
@@ -241,7 +246,6 @@ fun ExpandableSectionHeader(
         Text(
             title,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
         Icon(
@@ -301,7 +305,7 @@ fun PhotoThumbnail(
             .size(size.dp)
             .clip(RoundedCornerShape(8.dp))
             .then(
-                if (enlargeable) Modifier.clickable { showFullScreen = true }
+                if (enlargeable) Modifier.clickable(onClickLabel = "Agrandir") { showFullScreen = true }
                 else Modifier,
             ),
     )
@@ -351,7 +355,6 @@ fun ExpirationBadge(status: ExpirationStatus) {
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
@@ -435,7 +438,6 @@ fun ObjetResultCard(
                     Text(
                         text = if (location.isEmpty()) "Emplacement inconnu" else location.joinToString(" › "),
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
                         color = if (location.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
                         else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics {
@@ -478,7 +480,6 @@ fun SectionHeader(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)

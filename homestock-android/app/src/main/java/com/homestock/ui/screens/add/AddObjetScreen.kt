@@ -2,7 +2,6 @@ package com.homestock.ui.screens.add
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,16 +13,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,7 +25,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +37,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -52,17 +44,16 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.isGranted
-import com.google.accompanist.permissions.rememberPermissionState
 import com.homestock.domain.model.Categories
-import com.homestock.ui.components.CameraCapture
+import com.homestock.ui.components.AppTopBar
 import com.homestock.ui.components.ConfirmDialog
 import com.homestock.ui.components.EmplacementField
 import com.homestock.ui.components.EmplacementPickerSheet
 import com.homestock.ui.components.ExpandableSectionHeader
+import com.homestock.ui.components.OverflowMenu
+import com.homestock.ui.components.PhotoCamera
+import com.homestock.ui.components.rememberPhotoPicker
 import com.homestock.ui.components.rememberConfirmHaptic
-import com.homestock.ui.feedback.LocalUiMessages
 
 /**
  * Add / edit an objet on ONE scrollable page (B3):
@@ -79,7 +70,6 @@ import com.homestock.ui.feedback.LocalUiMessages
  * @param onDeleted called after the edited object was deleted; defaults to
  *   [onDone] but the nav graph pops the (now stale) fiche underneath too.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun AddObjetScreen(
     onDone: () -> Unit,
@@ -91,20 +81,15 @@ fun AddObjetScreen(
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val categoriesList by viewModel.categories.collectAsStateWithLifecycle()
     val categories = categoriesList.ifEmpty { Categories.ALL }
-    val uiMessages = LocalUiMessages.current
-    var cameraTarget by remember { mutableStateOf<PhotoTarget?>(null) }
-    val cameraPermission = rememberPermissionState(android.Manifest.permission.CAMERA) { granted ->
-        if (!granted) {
-            // Reset, otherwise cameraTarget stays set and the next tap on
-            // "Caméra" no longer triggers anything.
-            cameraTarget = null
-            uiMessages.showWithSettingsAction("Autorisez la caméra pour prendre une photo.")
-        }
-    }
+    // The objet's photo, and the emplacement's (« Plus de détails »).
+    val objetPhoto = rememberPhotoPicker(onPhoto = viewModel::uploadObjetPhoto)
+    val emplacementPhoto = rememberPhotoPicker(
+        onPhoto = viewModel::uploadEmplacementPhoto,
+        cameraDeniedMessage = "Autorisez la caméra pour photographier l'emplacement.",
+    )
     val confirmHaptic = rememberConfirmHaptic()
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
     // « Plus de détails »: open by default when editing an objet that has some.
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var detailsInitialized by rememberSaveable { mutableStateOf(false) }
@@ -134,7 +119,8 @@ fun AddObjetScreen(
     // camera → close it; something typed → ask before dropping it.
     fun requestBack() {
         when {
-            cameraTarget != null -> cameraTarget = null
+            objetPhoto.cameraRequested -> objetPhoto.closeCamera()
+            emplacementPhoto.cameraRequested -> emplacementPhoto.closeCamera()
             viewModel.hasUnsavedChanges() -> showDiscardConfirm = true
             else -> onDone()
         }
@@ -142,24 +128,14 @@ fun AddObjetScreen(
 
     BackHandler { requestBack() }
 
-    LaunchedEffect(cameraTarget) {
-        if (cameraTarget != null && !cameraPermission.status.isGranted) {
-            cameraPermission.launchPermissionRequest()
-        }
+    // Full-screen camera (back to the form once the photo is taken).
+    val cameraPicker = when {
+        objetPhoto.cameraVisible -> objetPhoto
+        emplacementPhoto.cameraVisible -> emplacementPhoto
+        else -> null
     }
-
-    val target = cameraTarget
-    if (target != null && cameraPermission.status.isGranted) {
-        CameraCapture(
-            onCaptured = { bytes ->
-                when (target) {
-                    PhotoTarget.OBJET -> viewModel.uploadObjetPhoto(bytes)
-                    PhotoTarget.EMPLACEMENT -> viewModel.uploadEmplacementPhoto(bytes)
-                }
-                cameraTarget = null
-            },
-            onClose = { cameraTarget = null },
-        )
+    if (cameraPicker != null) {
+        PhotoCamera(cameraPicker)
         return
     }
 
@@ -172,42 +148,28 @@ fun AddObjetScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (state.isEditing) "Modifier l'objet" else "Ajouter un objet",
-                        modifier = Modifier.semantics { heading() },
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = { requestBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                    }
-                },
+            AppTopBar(
+                title = if (state.isEditing) "Modifier l'objet" else "Ajouter un objet",
+                onBack = { requestBack() },
                 actions = {
                     if (state.isEditing && !state.loading) {
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "Plus d'options")
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        menuOpen = false
-                                        confirmHaptic()
-                                        // « Annuler » in the snackbar brings it back.
-                                        viewModel.delete(onDeleted)
-                                    },
-                                )
-                            }
+                        OverflowMenu { dismiss ->
+                            DropdownMenuItem(
+                                text = { Text("Supprimer", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    dismiss()
+                                    confirmHaptic()
+                                    // « Annuler » in the snackbar brings it back.
+                                    viewModel.delete(onDeleted)
+                                },
+                            )
                         }
                     }
                 },
@@ -247,8 +209,7 @@ fun AddObjetScreen(
                     url = viewModel.photoUrl(state.photoObjetUrl),
                     uploading = state.uploading == PhotoTarget.OBJET,
                     busy = state.isUploading,
-                    onCamera = { cameraTarget = PhotoTarget.OBJET },
-                    onGalleryBytes = viewModel::uploadObjetPhoto,
+                    picker = objetPhoto,
                     onRemove = viewModel::clearObjetPhoto,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -336,8 +297,7 @@ fun AddObjetScreen(
                                 photoUrl = viewModel.photoUrl(state.photoEmplacementUrl),
                                 uploading = state.uploading == PhotoTarget.EMPLACEMENT,
                                 busy = state.isUploading,
-                                onCamera = { cameraTarget = PhotoTarget.EMPLACEMENT },
-                                onGalleryBytes = viewModel::uploadEmplacementPhoto,
+                                picker = emplacementPhoto,
                                 onRemove = viewModel::clearEmplacementPhoto,
                             )
                         }
@@ -359,7 +319,7 @@ fun AddObjetScreen(
 
     if (showDiscardConfirm) {
         ConfirmDialog(
-            title = if (state.isEditing) "Abandonner les modifications ?" else "Abandonner la saisie ?",
+            title = if (state.isEditing) "Abandonner les modifications ?" else "Abandonner la saisie ?",
             message = "Ce que vous avez saisi sera perdu.",
             confirmLabel = "Abandonner",
             dismissLabel = "Continuer",
@@ -393,7 +353,7 @@ private fun SaveBar(
         ) {
             val hint = when {
                 state.loading -> null
-                state.isUploading -> "Patientez : la photo est en cours d'envoi."
+                state.isUploading -> "Patientez : la photo est en cours d'envoi."
                 else -> state.missingHint
             }
             if (hint != null) {

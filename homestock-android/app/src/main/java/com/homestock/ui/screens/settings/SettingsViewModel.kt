@@ -64,7 +64,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.setNas(address.host, address.port)
             repository.updateNas(address.host, address.port)
-            _message.value = "Adresse du NAS enregistrée : $address"
+            _message.value = "Adresse du NAS enregistrée : $address"
         }
     }
 
@@ -119,7 +119,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.createCategory(nom.trim()) }
                 .onSuccess { _message.value = "Catégorie créée" }
-                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -128,7 +128,7 @@ class SettingsViewModel @Inject constructor(
         if (trimmed.isBlank() || trimmed == category.nom) return
         viewModelScope.launch {
             runCatching { repository.renameCategory(category.id, trimmed) }
-                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
+                .onFailure { _message.value = "Échec : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -136,7 +136,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repository.deleteCategory(category.id) }
                 .onSuccess { _message.value = "Catégorie supprimée" }
-                .onFailure { _message.value = "Suppression refusée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
+                .onFailure { _message.value = "Suppression refusée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -146,14 +146,14 @@ class SettingsViewModel @Inject constructor(
                 repository.migrateCategory(source.id, targetCategoryId, deleteSource = true)
             }
                 .onSuccess { _message.value = "Catégorie supprimée, objets réaffectés" }
-                .onFailure { _message.value = "Migration échouée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
+                .onFailure { _message.value = "Migration échouée : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
     fun reorderCategories(orderedIds: List<Long>) {
         viewModelScope.launch {
             runCatching { repository.reorderCategories(orderedIds) }
-                .onFailure { _message.value = "Réordonnancement échoué : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
+                .onFailure { _message.value = "Réordonnancement échoué : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 
@@ -167,7 +167,7 @@ class SettingsViewModel @Inject constructor(
                 repository.importData(map)
             }
                 .onSuccess { _message.value = "Import réussi" }
-                .onFailure { _message.value = "Échec de l'import : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
+                .onFailure { _message.value = "Échec de l'import : ${apiErrorMessage(it, repository.nasAddress()) ?: it.message}" }
         }
     }
 

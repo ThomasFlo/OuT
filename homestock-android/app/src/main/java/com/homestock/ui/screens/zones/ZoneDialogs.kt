@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,8 +52,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.homestock.data.local.EmplacementEntity
 import com.homestock.data.local.ZoneEntity
 import com.homestock.domain.model.Sites
-import com.homestock.ui.components.GalleryPickerButton
+import com.homestock.ui.components.DEFAULT_ZONE_COLOR
 import com.homestock.ui.components.NasRequiredHint
+import com.homestock.ui.components.PhotoPickerState
+import com.homestock.ui.components.PhotoSourceButtons
 import com.homestock.ui.components.PhotoThumbnail
 import com.homestock.ui.components.SitePicker
 import com.homestock.ui.components.ZONE_COLORS
@@ -63,7 +65,6 @@ import com.homestock.ui.components.parseColor
 import com.homestock.ui.components.zoneColorLabel
 
 private const val DEFAULT_ZONE_ICON = "home"
-private const val DEFAULT_ZONE_COLOR = "#4A90D9"
 
 /** "1 objet", "3 objets" (French plural, 0 and 1 singular). */
 internal fun objetsLabel(n: Int): String = "$n objet${if (n > 1) "s" else ""}"
@@ -113,6 +114,10 @@ internal fun ZoneEditorDialog(
                 ZoneAppearancePicker(
                     selectedIcon = icone,
                     selectedColor = couleur,
+                    // A colour from an earlier palette stays offered first.
+                    colors = listOfNotNull(
+                        zone?.couleur?.takeIf { c -> ZONE_COLORS.none { it.equals(c, ignoreCase = true) } },
+                    ) + ZONE_COLORS,
                     onIconSelected = { icone = it },
                     onColorSelected = { couleur = it },
                 )
@@ -124,7 +129,7 @@ internal fun ZoneEditorDialog(
                     )
                 }
                 if (!connected) {
-                    NasRequiredHint("Hors ligne : enregistrer une zone a besoin du NAS.")
+                    NasRequiredHint("Hors ligne : enregistrer une zone a besoin du NAS.")
                 }
             }
         },
@@ -150,13 +155,15 @@ internal fun ZoneEditorDialog(
 
 /**
  * Icon + colour picker for a zone: a live preview (the chosen icon on the
- * chosen colour) above two wrapping rows of choices.
+ * chosen colour) above two wrapping rows of choices ([colors]: the 12
+ * distinct swatches of [ZONE_COLORS]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ZoneAppearancePicker(
     selectedIcon: String,
     selectedColor: String,
+    colors: List<String>,
     onIconSelected: (String) -> Unit,
     onColorSelected: (String) -> Unit,
 ) {
@@ -167,7 +174,7 @@ private fun ZoneAppearancePicker(
             Text("Aperçu", style = MaterialTheme.typography.bodyMedium)
         }
 
-        Text("Icône", style = MaterialTheme.typography.labelMedium)
+        Text("Icône", style = MaterialTheme.typography.titleSmall)
         FlowRow(Modifier.selectableGroup()) {
             ZoneIcons.CATALOG.forEach { item ->
                 val selected = item.key == selectedIcon
@@ -205,11 +212,12 @@ private fun ZoneAppearancePicker(
             }
         }
 
-        Text("Couleur", style = MaterialTheme.typography.labelMedium)
+        Text("Couleur", style = MaterialTheme.typography.titleSmall)
         FlowRow(Modifier.selectableGroup()) {
-            ZONE_COLORS.forEach { hex ->
+            colors.forEach { hex ->
                 val selected = hex.equals(selectedColor, ignoreCase = true)
-                val label = zoneColorLabel(hex)
+                // A colour outside the palette (earlier version): « Couleur actuelle ».
+                val label = zoneColorLabel(hex).takeIf { it != hex } ?: "actuelle"
                 // 48 dp touch target around a 36 dp swatch; the selected one
                 // gets a ring AND a check mark (not colour alone).
                 Box(
@@ -280,7 +288,7 @@ internal fun DeleteZoneDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Supprimer « ${zone.nom} » ?") },
+        title = { Text("Supprimer « ${zone.nom} » ?") },
         text = {
             val count = empCount
             Column(
@@ -299,7 +307,7 @@ internal fun DeleteZoneDialog(
                     else -> {
                         Text(
                             "Cette zone contient ${emplacementsLabel(count)} " +
-                                "et ${objetsLabel(objetsCount)}. Rien n'est perdu : " +
+                                "et ${objetsLabel(objetsCount)}. Rien n'est perdu : " +
                                 "choisissez la zone qui les accueillera.",
                         )
                         Column(Modifier.selectableGroup()) {
@@ -314,7 +322,7 @@ internal fun DeleteZoneDialog(
                     }
                 }
                 if (!connected && count != null) {
-                    NasRequiredHint("Hors ligne : supprimer une zone a besoin du NAS.")
+                    NasRequiredHint("Hors ligne : supprimer une zone a besoin du NAS.")
                 }
             }
         },
@@ -355,8 +363,8 @@ internal fun EmplacementDraftDialog(
     photoUrl: String?,
     onNameChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
-    onTakePhoto: () -> Unit,
-    onGalleryBytes: (ByteArray) -> Unit,
+    /** Camera / gallery of the host screen (the camera replaces the screen meanwhile). */
+    photoPicker: PhotoPickerState,
     onRemovePhoto: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
@@ -401,18 +409,11 @@ internal fun EmplacementDraftDialog(
                         Spacer(Modifier.width(12.dp))
                     }
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = onTakePhoto, enabled = connected && !draft.uploading) {
-                                Icon(Icons.Filled.PhotoCamera, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (draft.photoUrl.isNullOrBlank()) "Caméra" else "Reprendre")
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            GalleryPickerButton(
-                                onBytes = onGalleryBytes,
-                                enabled = connected && !draft.uploading,
-                            )
-                        }
+                        PhotoSourceButtons(
+                            picker = photoPicker,
+                            enabled = connected && !draft.uploading,
+                            cameraLabel = if (draft.photoUrl.isNullOrBlank()) "Caméra" else "Reprendre",
+                        )
                         if (!draft.photoUrl.isNullOrBlank()) {
                             TextButton(
                                 onClick = onRemovePhoto,
@@ -425,7 +426,7 @@ internal fun EmplacementDraftDialog(
                     }
                 }
                 if (!connected) {
-                    NasRequiredHint("Hors ligne : l'enregistrement a besoin du NAS. Réessayez une fois connecté.")
+                    NasRequiredHint("Hors ligne : l'enregistrement a besoin du NAS. Réessayez une fois connecté.")
                 }
             }
         },
@@ -468,7 +469,7 @@ internal fun DeleteEmplacementDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Supprimer « ${emp.nomEmplacement} » ?") },
+        title = { Text("Supprimer « ${emp.nomEmplacement} » ?") },
         text = {
             val n = count
             Column(
@@ -486,7 +487,7 @@ internal fun DeleteEmplacementDialog(
                     )
                     else -> {
                         Text(
-                            "Cet emplacement contient ${objetsLabel(n)}. Rien n'est perdu : " +
+                            "Cet emplacement contient ${objetsLabel(n)}. Rien n'est perdu : " +
                                 "choisissez l'emplacement qui les accueillera.",
                         )
                         Column(Modifier.selectableGroup()) {
@@ -501,7 +502,7 @@ internal fun DeleteEmplacementDialog(
                     }
                 }
                 if (!connected && n != null) {
-                    NasRequiredHint("Hors ligne : supprimer un emplacement a besoin du NAS.")
+                    NasRequiredHint("Hors ligne : supprimer un emplacement a besoin du NAS.")
                 }
             }
         },
@@ -538,6 +539,7 @@ private fun TargetRow(label: String, selected: Boolean, onSelect: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
     ) {
         RadioButton(selected = selected, onClick = null)

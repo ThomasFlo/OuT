@@ -282,7 +282,7 @@ class WineImportViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         creatingZone = false,
-                        error = "Création de la zone impossible : " +
+                        error = "Création de la zone impossible : " +
                             (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue"),
                     )
                 }
@@ -413,7 +413,7 @@ class WineImportViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         step = ImportStep.REVIEW,
-                        error = "Création de l'emplacement impossible : " +
+                        error = "Création de l'emplacement impossible : " +
                             (apiErrorMessage(e, repository.nasAddress()) ?: "NAS injoignable"),
                     )
                 }

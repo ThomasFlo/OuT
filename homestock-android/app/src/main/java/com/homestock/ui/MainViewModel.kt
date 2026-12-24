@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -81,6 +82,34 @@ class MainViewModel @Inject constructor(
                 _syncing.value = false
             }
         }
+    }
+
+    /**
+     * Pull-to-refresh of a list: the same push-then-pull as « Réessayer »,
+     * quiet on success (the spinner said it). Suspends until the sync is
+     * over; it runs in the ViewModel scope, so leaving the screen never cuts
+     * a sync in half. A sync already running is simply awaited.
+     */
+    suspend fun refresh() {
+        if (_syncing.value) {
+            _syncing.first { !it }
+            return
+        }
+        _syncing.value = true
+        viewModelScope.launch {
+            try {
+                runCatching { repository.refreshAll() }
+                    .onFailure { e ->
+                        uiMessages.show(
+                            apiErrorMessage(e, repository.nasAddress())
+                                ?: "Échec de la synchronisation",
+                            long = true,
+                        )
+                    }
+            } finally {
+                _syncing.value = false
+            }
+        }.join()
     }
 
     /** An objet's fiche was opened: it goes on top of « Consultés récemment ». */

@@ -87,7 +87,7 @@ class EmplacementEditor(
                 // Keep the previous photo: a failed upload must not erase it.
                 update { it.copy(uploading = false) }
                 messages.show(
-                    "L'envoi de la photo a échoué (NAS injoignable ?). " +
+                    "L'envoi de la photo a échoué (NAS injoignable ?). " +
                         "La photo précédente est conservée.",
                     long = true,
                 )
@@ -121,7 +121,7 @@ class EmplacementEditor(
                         description = d.description.trim().ifBlank { null },
                         photoUrl = d.photoUrl,
                     )
-                    messages.show("Emplacement « $nom » créé")
+                    messages.show("Emplacement « $nom » créé")
                 } else {
                     repository.updateEmplacement(
                         EmplacementEntity(
@@ -140,7 +140,7 @@ class EmplacementEditor(
             } catch (e: Exception) {
                 // The dialog stays open with what was typed.
                 update { it.copy(saving = false) }
-                messages.show("Échec : ${errorText(e)}", long = true)
+                messages.show("Échec : ${errorText(e)}", long = true)
             }
         }
     }
@@ -156,7 +156,7 @@ class EmplacementEditor(
                 val url = repository.uploadPhoto(bytes)
                 if (url == null) {
                     messages.show(
-                        "L'envoi de la photo a échoué (NAS injoignable ?).",
+                        "L'envoi de la photo a échoué (NAS injoignable ?).",
                         long = true,
                     )
                     return@launch
@@ -168,7 +168,7 @@ class EmplacementEditor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Échec : ${errorText(e)}", long = true)
+                messages.show("Échec : ${errorText(e)}", long = true)
             } finally {
                 _photoUploading.value = false
             }
@@ -182,12 +182,12 @@ class EmplacementEditor(
         scope.launch {
             try {
                 repository.deleteEmplacement(emp.id)
-                messages.show("Emplacement « ${emp.nomEmplacement} » supprimé")
+                messages.show("Emplacement « ${emp.nomEmplacement} » supprimé")
                 onDeleted()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Suppression refusée : ${errorText(e)}", long = true)
+                messages.show("Suppression refusée : ${errorText(e)}", long = true)
             }
         }
     }
@@ -205,7 +205,7 @@ class EmplacementEditor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.show("Migration échouée : ${errorText(e)}", long = true)
+                messages.show("Migration échouée : ${errorText(e)}", long = true)
             }
         }
     }

@@ -390,7 +390,7 @@ class AddObjetViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         uploading = null,
-                        error = "L'envoi de la photo a échoué (NAS injoignable ?). " +
+                        error = "L'envoi de la photo a échoué (NAS injoignable ?). " +
                             "La photo précédente est conservée, réessayez.",
                     )
                 }
@@ -438,7 +438,7 @@ class AddObjetViewModel @Inject constructor(
             return
         }
         if (s.isUploading) {
-            _state.update { it.copy(error = "Patientez : une photo est en cours d'envoi.") }
+            _state.update { it.copy(error = "Patientez : une photo est en cours d'envoi.") }
             return
         }
         val zoneId = s.zoneId
@@ -550,7 +550,7 @@ class AddObjetViewModel @Inject constructor(
             .fold(
                 onSuccess = { null },
                 onFailure = { e ->
-                    "La photo de l'emplacement n'a pas pu être mise à jour : " +
+                    "La photo de l'emplacement n'a pas pu être mise à jour : " +
                         (apiErrorMessage(e, repository.nasAddress()) ?: "erreur inconnue")
                 },
             )

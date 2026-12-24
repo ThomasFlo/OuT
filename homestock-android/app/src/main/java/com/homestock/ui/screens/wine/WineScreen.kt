@@ -18,11 +18,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.FilterAltOff
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
@@ -51,7 +53,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +67,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -76,9 +76,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.homestock.data.local.ObjetEntity
 import com.homestock.domain.model.Sites
+import com.homestock.ui.components.AppTopBar
 import com.homestock.ui.components.ConfirmDialog
+import com.homestock.ui.components.EmptyState
 import com.homestock.ui.components.LocalSyncStatus
 import com.homestock.ui.components.NasRequiredHint
+import com.homestock.ui.components.RefreshableBox
 import com.homestock.ui.components.SiteBadge
 import com.homestock.ui.components.SyncBanner
 import com.homestock.ui.components.rememberConfirmHaptic
@@ -129,6 +132,7 @@ fun WineScreen(
     val opening by viewModel.opening.collectAsStateWithLifecycle()
     val confirmHaptic = rememberConfirmHaptic()
     val uiMessages = LocalUiMessages.current
+    val syncRefresh = LocalSyncStatus.current.refresh
     var confirmOpen by remember { mutableStateOf<ObjetEntity?>(null) }
     var choosingImportSource by rememberSaveable { mutableStateOf(false) }
 
@@ -198,23 +202,14 @@ fun WineScreen(
         if (connected) {
             confirmOpen = wine
         } else {
-            uiMessages.show("Hors ligne : déboucher une bouteille a besoin du NAS.")
+            uiMessages.show("Hors ligne : déboucher une bouteille a besoin du NAS.")
         }
     }
     val cellarEmpty = winesOrNull != null && wines.isEmpty()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Cave à vins", modifier = Modifier.semantics { heading() }) },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
-                        }
-                    }
-                },
-            )
+            AppTopBar(title = "Vins", onBack = onBack)
         },
         floatingActionButton = {
             // Empty cellar: both choices are on screen already.
@@ -233,111 +228,122 @@ fun WineScreen(
                 .padding(padding),
         ) {
             SyncBanner(LocalSyncStatus.current)
-            if (cellarEmpty) {
-                EmptyCellar(
-                    connected = connected,
-                    onAddBottle = onAddBottle,
-                    onFromPhoto = { choosingImportSource = true },
-                )
-            } else if (winesOrNull != null) {
-                SingleChoiceSegmentedButtonRow(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    WineView.entries.forEachIndexed { index, v ->
-                        SegmentedButton(
-                            selected = view == v,
-                            onClick = { viewModel.setView(v) },
-                            shape = SegmentedButtonDefaults.itemShape(index, WineView.entries.size),
-                        ) { Text(v.label) }
-                    }
-                }
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    // Keep the last bottle clear of the « Ajouter » button.
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                ) {
-                    if (view == WineView.ALL) {
-                        item(key = "stats") {
-                            CellarStats(
-                                wines = siteWines,
-                                site = (activeSiteFilter as? SiteFilter.At)?.site
-                                    ?: Sites.HOME_LABEL.takeIf { activeSiteFilter == SiteFilter.Home },
-                            )
+            // Pull down: sync with the NAS, then reload « À boire ».
+            RefreshableBox(
+                Modifier.fillMaxSize(),
+                onRefresh = {
+                    syncRefresh()
+                    viewModel.refreshPriority()
+                },
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    if (cellarEmpty) {
+                        EmptyCellar(
+                            connected = connected,
+                            onAddBottle = onAddBottle,
+                            onFromPhoto = { choosingImportSource = true },
+                        )
+                    } else if (winesOrNull != null) {
+                        SingleChoiceSegmentedButtonRow(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            WineView.entries.forEachIndexed { index, v ->
+                                SegmentedButton(
+                                    selected = view == v,
+                                    onClick = { viewModel.setView(v) },
+                                    shape = SegmentedButtonDefaults.itemShape(index, WineView.entries.size),
+                                ) { Text(v.label) }
+                            }
                         }
-                    }
-                    item(key = "colors") {
-                        ColorChips(selected = colorFilter, onSelect = viewModel::setColorFilter)
-                    }
-                    if (otherSites.isNotEmpty()) {
-                        item(key = "sites") {
-                            SiteChips(
-                                otherSites = otherSites,
-                                selected = activeSiteFilter,
-                                onSelect = viewModel::setSiteFilter,
-                            )
-                        }
-                    }
+                        LazyColumn(
+                            Modifier.fillMaxSize(),
+                            // Keep the last bottle clear of the « Ajouter » button.
+                            contentPadding = PaddingValues(bottom = 96.dp),
+                        ) {
+                            if (view == WineView.ALL) {
+                                item(key = "stats") {
+                                    CellarStats(
+                                        wines = siteWines,
+                                        site = (activeSiteFilter as? SiteFilter.At)?.site
+                                            ?: Sites.HOME_LABEL.takeIf { activeSiteFilter == SiteFilter.Home },
+                                    )
+                                }
+                            }
+                            item(key = "colors") {
+                                ColorChips(selected = colorFilter, onSelect = viewModel::setColorFilter)
+                            }
+                            if (otherSites.isNotEmpty()) {
+                                item(key = "sites") {
+                                    SiteChips(
+                                        otherSites = otherSites,
+                                        selected = activeSiteFilter,
+                                        onSelect = viewModel::setSiteFilter,
+                                    )
+                                }
+                            }
 
-                    when (view) {
-                        WineView.TO_DRINK -> {
-                            if (priorityFailed && toDrink.isNotEmpty()) {
-                                item(key = "stale") {
-                                    NasRequiredHint(
-                                        "Hors ligne : liste de la dernière connexion au NAS.",
-                                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                    )
+                            when (view) {
+                                WineView.TO_DRINK -> {
+                                    if (priorityFailed && toDrink.isNotEmpty()) {
+                                        item(key = "stale") {
+                                            NasRequiredHint(
+                                                "Hors ligne : liste de la dernière connexion au NAS.",
+                                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                    when {
+                                        toDrinkShown.isNotEmpty() -> items(
+                                            toDrinkShown,
+                                            key = { (p, _) -> "drink-${p.objetId}" },
+                                        ) { (p, wine) ->
+                                            WineCard(
+                                                wine = wine,
+                                                site = siteOf(wine),
+                                                urgency = p.urgency,
+                                                reason = p.reason,
+                                                opening = wine.serverId in opening,
+                                                onClick = { onObjet(wine.localId) },
+                                                onOpen = { onOpen(wine) },
+                                            )
+                                        }
+                                        toDrink.isNotEmpty() -> item(key = "no-match") {
+                                            NoMatch(onClear = viewModel::clearFilters)
+                                        }
+                                        priorityOrNull == null && priorityFailed -> item(key = "offline") {
+                                            ToDrinkOffline(onShowAll = { viewModel.setView(WineView.ALL) })
+                                        }
+                                        // First answer of the NAS still on its way.
+                                        priorityOrNull == null -> item(key = "loading") {
+                                            LinearProgressIndicator(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 24.dp),
+                                            )
+                                        }
+                                        else -> item(key = "nothing-urgent") {
+                                            NothingUrgent(onShowAll = { viewModel.setView(WineView.ALL) })
+                                        }
+                                    }
                                 }
-                            }
-                            when {
-                                toDrinkShown.isNotEmpty() -> items(
-                                    toDrinkShown,
-                                    key = { (p, _) -> "drink-${p.objetId}" },
-                                ) { (p, wine) ->
-                                    WineCard(
-                                        wine = wine,
-                                        site = siteOf(wine),
-                                        urgency = p.urgency,
-                                        reason = p.reason,
-                                        opening = wine.serverId in opening,
-                                        onClick = { onObjet(wine.localId) },
-                                        onOpen = { onOpen(wine) },
-                                    )
+                                WineView.ALL -> {
+                                    if (shownWines.isEmpty()) {
+                                        item(key = "no-match") { NoMatch(onClear = viewModel::clearFilters) }
+                                    }
+                                    items(shownWines, key = { it.localId }) { wine ->
+                                        WineCard(
+                                            wine = wine,
+                                            site = siteOf(wine),
+                                            urgency = wine.serverId?.let { priorityById[it]?.urgency },
+                                            reason = null,
+                                            opening = wine.serverId in opening,
+                                            onClick = { onObjet(wine.localId) },
+                                            onOpen = { onOpen(wine) },
+                                        )
+                                    }
                                 }
-                                toDrink.isNotEmpty() -> item(key = "no-match") {
-                                    NoMatch(onClear = viewModel::clearFilters)
-                                }
-                                priorityOrNull == null && priorityFailed -> item(key = "offline") {
-                                    ToDrinkOffline(onShowAll = { viewModel.setView(WineView.ALL) })
-                                }
-                                // First answer of the NAS still on its way.
-                                priorityOrNull == null -> item(key = "loading") {
-                                    LinearProgressIndicator(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 24.dp),
-                                    )
-                                }
-                                else -> item(key = "nothing-urgent") {
-                                    NothingUrgent(onShowAll = { viewModel.setView(WineView.ALL) })
-                                }
-                            }
-                        }
-                        WineView.ALL -> {
-                            if (shownWines.isEmpty()) {
-                                item(key = "no-match") { NoMatch(onClear = viewModel::clearFilters) }
-                            }
-                            items(shownWines, key = { it.localId }) { wine ->
-                                WineCard(
-                                    wine = wine,
-                                    site = siteOf(wine),
-                                    urgency = wine.serverId?.let { priorityById[it]?.urgency },
-                                    reason = null,
-                                    opening = wine.serverId in opening,
-                                    onClick = { onObjet(wine.localId) },
-                                    onOpen = { onOpen(wine) },
-                                )
                             }
                         }
                     }
@@ -406,7 +412,7 @@ private fun AddWineFab(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         } else {
-                            NasRequiredHint("Hors ligne : a besoin du NAS")
+                            NasRequiredHint("Hors ligne : a besoin du NAS")
                         }
                     }
                 },
@@ -444,7 +450,6 @@ private fun CellarStats(wines: List<ObjetEntity>, site: String?) {
             Text(
                 "$total",
                 style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.width(6.dp))
             Text(
@@ -578,7 +583,6 @@ private fun WineCard(
             Text(
                 title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(end = 8.dp),
             )
             wineSubtitle(wine, title)?.let {
@@ -639,65 +643,42 @@ private fun UrgencyPill(style: UrgencyStyle, modifier: Modifier = Modifier) {
             Text(
                 style.label,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
             )
         }
     }
 }
 
-/** Centered message with an optional action, for the list's empty states. */
+/** « À boire » with nothing urgent: good news, and the way to the whole cellar. */
 @Composable
-private fun ListMessage(
-    text: String,
-    actionLabel: String? = null,
-    onAction: () -> Unit = {},
-    hint: String? = null,
-) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+private fun NothingUrgent(onShowAll: () -> Unit) {
+    EmptyState(
+        icon = Icons.Filled.EventAvailable,
+        title = "Rien d'urgent",
+        message = "Vos vins se gardent encore 🍷",
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        hint?.let { NasRequiredHint(it) }
-        if (actionLabel != null) {
-            TextButton(onClick = onAction) { Text(actionLabel) }
-        }
+        OutlinedButton(onClick = onShowAll) { Text("Voir toute la cave") }
     }
 }
 
 @Composable
-private fun NothingUrgent(onShowAll: () -> Unit) {
-    ListMessage(
-        text = "Rien d'urgent : vos vins se gardent encore 🍷",
-        actionLabel = "Voir toute la cave",
-        onAction = onShowAll,
-    )
-}
-
-@Composable
 private fun ToDrinkOffline(onShowAll: () -> Unit) {
-    ListMessage(
-        text = "La liste « À boire » n'est pas disponible",
-        hint = "Hors ligne : elle est calculée par le NAS.",
-        actionLabel = "Voir toute la cave",
-        onAction = onShowAll,
-    )
+    EmptyState(
+        icon = Icons.Filled.CloudOff,
+        title = "La liste « À boire » n'est pas disponible",
+        message = "Hors ligne : elle est calculée par le NAS.",
+    ) {
+        OutlinedButton(onClick = onShowAll) { Text("Voir toute la cave") }
+    }
 }
 
 @Composable
 private fun NoMatch(onClear: () -> Unit) {
-    ListMessage(
-        text = "Aucun vin ne correspond à ces filtres",
-        actionLabel = "Effacer les filtres",
-        onAction = onClear,
-    )
+    EmptyState(
+        icon = Icons.Filled.FilterAltOff,
+        title = "Aucun vin ne correspond à ces filtres",
+    ) {
+        OutlinedButton(onClick = onClear) { Text("Effacer les filtres") }
+    }
 }
 
 /** « Votre cave est vide » with both ways to add (the photo one needs the NAS). */
@@ -710,46 +691,31 @@ private fun EmptyCellar(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(rememberScrollState()),
     ) {
-        Icon(
-            Icons.Filled.WineBar,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(56.dp),
-        )
-        Text(
-            "Votre cave est vide",
-            style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            "Ajoutez une bouteille, ou photographiez une étagère : " +
+        EmptyState(
+            icon = Icons.Filled.WineBar,
+            title = "Votre cave est vide",
+            message = "Ajoutez une bouteille, ou photographiez une étagère : " +
                 "les étiquettes sont lues automatiquement.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Button(onClick = onAddBottle, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Add, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Ajouter une bouteille")
-        }
-        OutlinedButton(
-            onClick = onFromPhoto,
-            enabled = connected,
-            modifier = Modifier.fillMaxWidth(),
         ) {
-            Icon(Icons.Filled.AddAPhoto, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Depuis une photo")
-        }
-        if (!connected) {
-            NasRequiredHint("Hors ligne : l'import par photo a besoin du NAS.")
+            Button(onClick = onAddBottle, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Ajouter une bouteille")
+            }
+            OutlinedButton(
+                onClick = onFromPhoto,
+                enabled = connected,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.AddAPhoto, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Depuis une photo")
+            }
+            if (!connected) {
+                NasRequiredHint("Hors ligne : l'import par photo a besoin du NAS.")
+            }
         }
     }
 }
@@ -767,7 +733,7 @@ private fun ImportSourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Photographiez une étagère, étiquettes bien visibles : " +
+                    "Photographiez une étagère, étiquettes bien visibles : " +
                         "les bouteilles sont reconnues automatiquement, vous vérifiez avant d'ajouter.",
                 )
                 Button(
@@ -801,8 +767,8 @@ private fun OpenBottleDialog(
 ) {
     val left = ((wine.vinNombreBouteilles ?: 0) - 1).coerceAtLeast(0)
     ConfirmDialog(
-        title = "Déboucher une bouteille ?",
-        message = "« ${wineTitle(wine)} » : il en restera $left.",
+        title = "Déboucher une bouteille ?",
+        message = "« ${wineTitle(wine)} » : il en restera $left.",
         confirmLabel = "Déboucher",
         onConfirm = onConfirm,
         onDismiss = onDismiss,
